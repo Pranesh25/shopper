@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "shopper",
+    "name": "Shopper",
     "slug": "shopper",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -20,6 +20,37 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-font",
+      "expo-router",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Shopper uses your location to show nearby shops."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Shopper uses your microphone to record delivery voice directions for riders.",
+          "recordAudioAndroid": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Shopper uses your camera to take shop, product, landmark, and document photos.",
+          "photosPermission": "Shopper accesses your photos so you can upload shop, product, and document images."
+        }
+      ],
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "Shopper accesses your contacts so you can quickly add customers and their phone numbers."
+        }
+      ]
+    ],
+    "scheme": "shopper"
   }
 }
