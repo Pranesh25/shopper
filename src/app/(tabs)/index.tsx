@@ -7,6 +7,7 @@ import { isOpen as isOrderOpen, online } from '../../backend';
 import { safeColor, shareStorefront, slugify } from '../../brand';
 import { useIncoming } from '../../incoming';
 import { balance, dayKey, money, notSeenLately, openWhatsApp, round, toNumber } from '../../logic';
+import { SquashToggle } from '../../motion';
 import { Shop, useShop } from '../../store';
 import { templates } from '../../templates';
 import { Button, Card, colors, Failure, Field, Heading, Muted, Row, Screen, styles } from '../../ui';
@@ -90,18 +91,14 @@ export default function Home() {
             <Text style={own.heroHandle}>{`@${slug}`}</Text>
             <Text style={own.heroName} numberOfLines={1}>{shop.name}</Text>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => patchShop({ isOpen: !isShopOpen })}
-            style={({ pressed }) => [
-              own.statusToggle,
-              { backgroundColor: isShopOpen ? GREEN : '#991b1b' },
-              pressed && styles.pressed,
-            ]}
-          >
-            <View style={[own.statusDot, { backgroundColor: isShopOpen ? '#86efac' : '#fca5a5' }]} />
+          <View style={own.toggleCluster}>
             <Text style={own.statusToggleText}>{t(isShopOpen ? 'openNow' : 'closedNow')}</Text>
-          </Pressable>
+            <SquashToggle
+              value={isShopOpen}
+              accessibilityLabel={t(isShopOpen ? 'openNow' : 'closedNow')}
+              onChange={(next) => patchShop({ isOpen: next })}
+            />
+          </View>
         </View>
         <Text style={own.heroSub}>
           {t(isShopOpen ? 'onlineTakingOrders' : 'offlinePaused')}
@@ -419,6 +416,7 @@ const own = StyleSheet.create({
     borderRadius: 999,
   },
   statusDot: { width: 8, height: 8, borderRadius: 4 },
+  toggleCluster: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   statusToggleText: { color: '#fff', fontSize: 12, fontWeight: '800' },
   scoreBox: {
     backgroundColor: 'rgba(255,255,255,0.08)',

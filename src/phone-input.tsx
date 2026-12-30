@@ -319,7 +319,7 @@ const own = StyleSheet.create({
     borderColor: colors.line,
     paddingHorizontal: 12,
   },
-  searchInput: { flex: 1, paddingVertical: 10, fontSize: 15, color: colors.text },
+  searchInput: { flex: 1, paddingVertical: 10, fontSize: 16, color: colors.text },
   customTrigger: {
     flexDirection: 'row',
     alignItems: 'center',

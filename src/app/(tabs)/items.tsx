@@ -211,7 +211,7 @@ const own = StyleSheet.create({
     borderColor: colors.line,
     paddingHorizontal: 12,
   },
-  input: { flex: 1, paddingVertical: 10, fontSize: 15, color: colors.text },
+  input: { flex: 1, paddingVertical: 10, fontSize: 16, color: colors.text },
   filterRow: { gap: 8, paddingVertical: 2 },
   filterChip: {
     paddingHorizontal: 12,

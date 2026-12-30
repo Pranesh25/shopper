@@ -15,6 +15,8 @@ import { spaTemplate } from './spa';
 import type { SellerTemplate, ShopMode, ShopType, StoreDetailItem, StoreDetailValues } from './types';
 
 export type { DocKey, DocRequirement, SellerTemplate, SetupMode, ShopMode, ShopType, StoreDetailItem, StoreDetailValues } from './types';
+export { CATEGORY_LICENSE_RULES, LEGAL_METROLOGY_FIELDS, UNIVERSAL_BASELINE } from './compliance-guide';
+export type { BaselineRequirement, CategoryLicenseRule, LegalMetrologyField } from './compliance-guide';
 export { docNumberPatch, readDocNumber };
 
 export const templates: Record<ShopType, SellerTemplate> = {

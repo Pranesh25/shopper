@@ -4,14 +4,11 @@ import { ComponentProps, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { online, testLogin } from '../backend';
-import { CountryCode, DEFAULT_COUNTRY, isValidPhoneNumber, toE164 } from '../country-codes';
-import { PhoneInput } from '../phone-input';
+import { online } from '../backend';
+import { ProgressButton } from '../motion';
 import { Role, useStore } from '../store';
-import { Button, colors, Failure, Field, LanguageSwitch, Muted, Screen, styles } from '../ui';
-
-const OBSIDIAN = '#111827';
-const GREEN = '#0c831f';
+import { glass, palette, radius, space, type } from '../theme';
+import { Button, Failure, LanguageSwitch, Muted, Screen, styles } from '../ui';
 
 type AuthMode = 'signin' | 'signup';
 
@@ -36,118 +33,56 @@ function RoleCard({
       style={({ pressed }) => [styles.card, own.roleCard, (pressed || busy) && styles.pressed]}
     >
       <View style={own.roleIcon}>
-        <Ionicons name={icon} size={32} color={GREEN} />
+        <Ionicons name={icon} size={28} color={palette.accent} />
       </View>
       <View style={styles.flex}>
-        <Text style={styles.big}>{title}</Text>
+        <Text style={type.title}>{title}</Text>
         <Muted>{line}</Muted>
       </View>
-      <Ionicons name="chevron-forward" size={22} color={colors.muted} />
+      <Ionicons name="chevron-forward" size={20} color={palette.muted} />
     </Pressable>
   );
 }
 
-/** Unified Sign in / Sign up Auth screen. On Sign up, asks Buyer vs Seller after phone entry. */
+/** Clean, Google-only Auth screen (zero paid SMS OTPs) styled with 8pt grid, 4 fonts, and layered glass. */
 export default function Login() {
-  const { t, startLogin, confirmCode, startGoogleLogin, hasLocalShop } = useStore();
+  const { t, lang, startGoogleLogin } = useStore();
   const [mode, setMode] = useState<AuthMode>('signin');
-  const [signInRole, setSignInRole] = useState<Role>('customer');
-  const [pendingProvider, setPendingProvider] = useState<'phone' | 'google'>('phone');
-  const [country, setCountry] = useState<CountryCode>(DEFAULT_COUNTRY);
-  const [phone, setPhone] = useState('');
-  const [phoneError, setPhoneError] = useState(false);
-  const [code, setCode] = useState('');
-  const [codeSent, setCodeSent] = useState(false);
+  const [role, setRole] = useState<Role>('customer');
   const [pickRole, setPickRole] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const run = async (task: () => Promise<void>, failure: 'errSend' | 'errCode' | 'errLogin' | 'errGoogle') => {
+  const completeGoogleAuth = async (targetRole: Role) => {
     setBusy(true);
     setError('');
     try {
-      await task();
+      const outcome = await startGoogleLogin(targetRole);
+      if (outcome === 'in') {
+        router.replace(targetRole === 'customer' ? '/browse' : '/');
+      }
     } catch (problem) {
-      setError(`${t(failure)} (${(problem as { message?: string })?.message ?? String(problem)})`);
+      setError(`${t('errGoogle')} (${(problem as { message?: string })?.message ?? String(problem)})`);
     } finally {
       setBusy(false);
     }
   };
 
-  const completeGoogleAuth = async (targetRole: Role) => {
-    const outcome = await startGoogleLogin(targetRole);
-    if (outcome === 'in') {
-      router.replace(targetRole === 'customer' ? '/browse' : '/');
-    }
-  };
-
-  const fullPhone = toE164(country.dial, phone);
-  const displayPhone = `${country.dial} ${phone}`;
-
-  const completeAuth = async (targetRole: Role) => {
-    const outcome = await startLogin(fullPhone, targetRole);
-    if (outcome === 'code') {
-      setCodeSent(true);
+  const handleGooglePress = () => {
+    if (!online) {
+      setError(
+        lang === 'hi'
+          ? 'Google लॉग इन चालू करने के लिए Supabase URL और publishable key सेट करें।'
+          : 'Google Sign-In needs EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY configured in your build.',
+      );
       return;
     }
-    router.replace(targetRole === 'customer' ? '/browse' : '/');
-  };
-
-  const submitGoogle = () => {
     setError('');
-    setPhoneError(false);
     if (mode === 'signup') {
-      setPendingProvider('google');
       setPickRole(true);
       return;
     }
-    void run(() => completeGoogleAuth(signInRole), 'errGoogle');
-  };
-
-  const submitPhone = () => {
-    if (!isValidPhoneNumber(country.dial, phone)) {
-      setPhoneError(true);
-      return setError(t(country.dial === '+91' ? 'errPhone' : 'errPhoneIntl'));
-    }
-    setPhoneError(false);
-    setError('');
-    if (mode === 'signup') {
-      // Prevent duplicate sign-ups: if this phone already has a shop, sign straight in.
-      if (!online && hasLocalShop(fullPhone)) {
-        void run(() => completeAuth('shop'), 'errLogin');
-        return;
-      }
-      // After phone entry on Sign up, ask whether they are joining as a Buyer or Seller.
-      setPendingProvider('phone');
-      setPickRole(true);
-      return;
-    }
-    void run(() => completeAuth(signInRole), testLogin || !online ? 'errLogin' : 'errSend');
-  };
-
-  const chooseSignUpRole = (role: Role) => {
-    setSignInRole(role);
-    if (pendingProvider === 'google') {
-      void run(() => completeGoogleAuth(role), 'errGoogle');
-      return;
-    }
-    void run(() => completeAuth(role), testLogin || !online ? 'errLogin' : 'errSend');
-  };
-
-  const verify = () => {
-    if (!/^\d{6}$/.test(code)) return setError(t('errCodeShort'));
-    const role: Role = online ? signInRole : 'shop';
-    void run(async () => {
-      await confirmCode(fullPhone, code, role);
-      router.replace(role === 'customer' ? '/browse' : '/');
-    }, 'errCode');
-  };
-
-  const restart = () => {
-    setCodeSent(false);
-    setPickRole(false);
-    setCode('');
-    setError('');
+    void completeGoogleAuth(role);
   };
 
   return (
@@ -157,55 +92,37 @@ export default function Login() {
           <LanguageSwitch />
         </View>
 
-        <View style={own.hero}>
+        <View style={[own.hero, glass.dark]}>
           <View style={own.logo}>
-            <Ionicons name="storefront" size={38} color={OBSIDIAN} />
+            <Ionicons name="storefront" size={36} color={palette.obsidian} />
           </View>
           <Text style={own.brandTitle}>Shopper</Text>
           <Text style={own.brandSub}>{t('authSubtitle')}</Text>
         </View>
 
-        {codeSent ? (
-          <View style={own.formCard}>
-            <Muted>{t('codeSentTo', { phone: displayPhone })}</Muted>
-            <Field
-              key="code"
-              label={t('code')}
-              value={code}
-              onChangeText={(text) => setCode(text.replace(/\D/g, ''))}
-              keyboardType="number-pad"
-              textContentType="oneTimeCode"
-              autoComplete="one-time-code"
-              maxLength={6}
-              autoFocus
-            />
-            <Failure>{error}</Failure>
-            <Button label={busy ? t('wait') : t('verify')} onPress={verify} disabled={busy} />
-            <Button kind="soft" label={t('changeNumber')} disabled={busy} onPress={restart} />
-          </View>
-        ) : pickRole ? (
+        {pickRole ? (
           <View style={own.roleSection}>
-            <Text style={own.stepHeading}>{t('areYouBuyerOrSeller')}</Text>
+            <Text style={type.display}>{t('areYouBuyerOrSeller')}</Text>
             <Muted>{t('chooseRoleNote')}</Muted>
             <RoleCard
               icon="bag-handle"
               title={t('buyer')}
               line={t('buyerLine')}
               busy={busy}
-              onPress={() => chooseSignUpRole('customer')}
+              onPress={() => void completeGoogleAuth('customer')}
             />
             <RoleCard
               icon="storefront"
               title={t('seller')}
               line={t('sellerLine')}
               busy={busy}
-              onPress={() => chooseSignUpRole('shop')}
+              onPress={() => void completeGoogleAuth('shop')}
             />
             <Failure>{error}</Failure>
             <Button kind="soft" label={t('back')} disabled={busy} onPress={() => setPickRole(false)} />
           </View>
         ) : (
-          <View style={own.formCard}>
+          <View style={[own.formCard, glass.light]}>
             <View style={own.tabs}>
               {(['signin', 'signup'] as AuthMode[]).map((item) => {
                 const active = mode === item;
@@ -217,7 +134,6 @@ export default function Login() {
                     onPress={() => {
                       setMode(item);
                       setError('');
-                      setPhoneError(false);
                     }}
                     style={[own.tab, active && own.tabActive]}
                   >
@@ -229,64 +145,21 @@ export default function Login() {
               })}
             </View>
 
-            {online && (
-              <>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={busy}
-                  onPress={submitGoogle}
-                  style={({ pressed }) => [own.googleBtn, (pressed || busy) && styles.pressed]}
-                >
-                  <Ionicons name="logo-google" size={18} color={OBSIDIAN} />
-                  <Text style={own.googleBtnText}>{busy ? t('wait') : t('continueWithGoogle')}</Text>
-                </Pressable>
-                <View style={own.orRow}>
-                  <View style={own.orLine} />
-                  <Text style={own.orText}>{t('orUsePhone')}</Text>
-                  <View style={own.orLine} />
-                </View>
-              </>
-            )}
-
-            <PhoneInput
-              label={t(country.dial === '+91' ? 'phone' : 'phoneIntl')}
-              country={country}
-              value={phone}
-              hasError={phoneError}
-              onChangeCountry={(next) => {
-                setCountry(next);
-                setPhoneError(false);
-                setError('');
-              }}
-              onChangeValue={(next) => {
-                setPhone(next);
-                if (phoneError) {
-                  setPhoneError(false);
-                  setError('');
-                }
-              }}
-              searchPlaceholder={t('searchCountry')}
-              customTitle={t('customCountryCode')}
-              customHint={t('customCountryHint')}
-              applyLabel={t('applyCode')}
-              noResultsLabel={t('noCountryMatch')}
-            />
-
             {mode === 'signin' && (
               <View style={own.roleMiniRow}>
                 {(['customer', 'shop'] as Role[]).map((r) => {
-                  const active = signInRole === r;
+                  const active = role === r;
                   return (
                     <Pressable
                       key={r}
                       accessibilityRole="button"
-                      onPress={() => setSignInRole(r)}
+                      onPress={() => setRole(r)}
                       style={[own.roleMini, active && own.roleMiniActive]}
                     >
                       <Ionicons
                         name={r === 'customer' ? 'bag-handle-outline' : 'storefront-outline'}
-                        size={15}
-                        color={active ? '#fff' : OBSIDIAN}
+                        size={16}
+                        color={active ? '#fff' : palette.obsidian}
                       />
                       <Text style={[own.roleMiniText, active && own.roleMiniTextActive]}>
                         {t(r === 'customer' ? 'buyer' : 'seller')}
@@ -299,22 +172,24 @@ export default function Login() {
 
             <Failure>{error}</Failure>
 
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={submitPhone}
-              style={({ pressed }) => [own.primaryBtn, (pressed || busy) && styles.pressed]}
-            >
-              <Text style={own.primaryBtnText}>
-                {busy
-                  ? t('wait')
-                  : mode === 'signup'
-                    ? t('continue')
-                    : t(online && !testLogin ? 'sendCode' : 'authSignIn')}
-              </Text>
-            </Pressable>
+            <ProgressButton
+              kind="dark"
+              label={t('continueWithGoogle')}
+              loadingLabel={t('wait')}
+              loading={busy}
+              onPress={handleGooglePress}
+            />
 
-            {(testLogin || !online) && <Muted>{t(testLogin ? 'testNote' : 'demoNote')}</Muted>}
+            {!online && (
+              <View style={own.notice}>
+                <Ionicons name="information-circle-outline" size={16} color={palette.warn} />
+                <Text style={own.noticeText}>
+                  {lang === 'hi'
+                    ? 'डेमो मोड: Google लॉग इन के लिए Cloudflare में Supabase build variables जोड़ें।'
+                    : 'Demo mode: add your Supabase build variables in Cloudflare to enable Google Sign-In.'}
+                </Text>
+              </View>
+            )}
           </View>
         )}
 
@@ -324,7 +199,7 @@ export default function Login() {
           style={({ pressed }) => [own.guestLink, pressed && styles.pressed]}
         >
           <Text style={own.guestText}>{t('continueAsGuest')}</Text>
-          <Ionicons name="arrow-forward" size={14} color={colors.muted} />
+          <Ionicons name="arrow-forward" size={16} color={palette.muted} />
         </Pressable>
       </Screen>
     </SafeAreaView>
@@ -334,89 +209,73 @@ export default function Login() {
 const own = StyleSheet.create({
   topRow: { alignItems: 'flex-start' },
   hero: {
-    backgroundColor: OBSIDIAN,
-    borderRadius: 24,
-    paddingVertical: 28,
-    paddingHorizontal: 20,
+    borderRadius: radius.lg,
+    paddingVertical: space.xl,
+    paddingHorizontal: space.lg,
     alignItems: 'center',
-    gap: 8,
+    gap: space.sm,
   },
   logo: {
     width: 72,
     height: 72,
-    borderRadius: 22,
+    borderRadius: radius.lg,
     backgroundColor: '#f0fdf4',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2.5,
+    borderWidth: 2,
     borderColor: '#22c55e',
   },
-  brandTitle: { color: '#fff', fontSize: 28, fontWeight: '900' },
-  brandSub: { color: '#9ca3af', fontSize: 14, fontWeight: '600', textAlign: 'center' },
+  brandTitle: { ...type.display, color: '#fff' },
+  brandSub: { ...type.caption, color: '#9ca3af', textAlign: 'center' },
   formCard: {
-    backgroundColor: colors.card,
-    borderRadius: 20,
-    padding: 16,
-    gap: 12,
-    borderWidth: 1,
-    borderColor: colors.line,
+    borderRadius: radius.lg,
+    padding: space.md,
+    gap: space.md,
   },
   tabs: {
     flexDirection: 'row',
-    backgroundColor: '#f3f4f6',
-    borderRadius: 12,
-    padding: 4,
-    gap: 4,
+    backgroundColor: 'rgba(15, 23, 42, 0.06)',
+    borderRadius: radius.md,
+    padding: space.xs,
+    gap: space.xs,
   },
-  tab: { flex: 1, paddingVertical: 10, borderRadius: 9, alignItems: 'center' },
-  tabActive: { backgroundColor: OBSIDIAN },
-  tabText: { fontSize: 14, fontWeight: '800', color: '#4b5563' },
+  tab: { flex: 1, paddingVertical: space.sm + 2, borderRadius: radius.sm + 4, alignItems: 'center' },
+  tabActive: { backgroundColor: palette.obsidian },
+  tabText: { ...type.caption, color: '#475569' },
   tabTextActive: { color: '#fff' },
-  roleMiniRow: { flexDirection: 'row', gap: 8 },
+  roleMiniRow: { flexDirection: 'row', gap: space.sm },
   roleMini: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    borderRadius: 10,
+    gap: space.sm,
+    paddingVertical: space.sm + 4,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.bg,
+    borderColor: palette.line,
+    backgroundColor: 'rgba(255, 255, 255, 0.85)',
   },
-  roleMiniActive: { backgroundColor: GREEN, borderColor: GREEN },
-  roleMiniText: { fontSize: 13, fontWeight: '700', color: OBSIDIAN },
+  roleMiniActive: { backgroundColor: palette.accent, borderColor: palette.accent },
+  roleMiniText: { ...type.body, fontWeight: '700', color: palette.obsidian },
   roleMiniTextActive: { color: '#fff' },
-  primaryBtn: {
-    backgroundColor: OBSIDIAN,
-    borderRadius: 14,
-    paddingVertical: 15,
-    alignItems: 'center',
-  },
-  primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: '800' },
-  googleBtn: {
+  notice: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    backgroundColor: '#fff',
-    borderWidth: 1.5,
-    borderColor: colors.line,
-    borderRadius: 14,
-    paddingVertical: 14,
+    gap: space.sm,
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    borderRadius: radius.sm,
+    padding: space.sm + 4,
   },
-  googleBtnText: { color: OBSIDIAN, fontSize: 15, fontWeight: '800' },
-  orRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 2 },
-  orLine: { flex: 1, height: 1, backgroundColor: colors.line },
-  orText: { fontSize: 12, fontWeight: '700', color: colors.muted },
-  roleSection: { gap: 10 },
-  stepHeading: { fontSize: 22, fontWeight: '800', color: OBSIDIAN },
-  roleCard: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 20, paddingHorizontal: 16 },
+  noticeText: { ...type.caption, flex: 1, color: '#92400e' },
+  roleSection: { gap: space.md },
+  roleCard: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, paddingHorizontal: space.md },
   roleIcon: {
     width: 56,
     height: 56,
-    borderRadius: 18,
+    borderRadius: radius.md,
     backgroundColor: '#f0fdf4',
     alignItems: 'center',
     justifyContent: 'center',
@@ -425,8 +284,8 @@ const own = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
+    gap: space.sm,
+    paddingVertical: space.sm,
   },
-  guestText: { fontSize: 14, fontWeight: '700', color: colors.muted },
+  guestText: { ...type.body, color: palette.muted, fontWeight: '600' },
 });

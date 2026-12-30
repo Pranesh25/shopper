@@ -1,16 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router/js-tabs';
-import { ComponentProps } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ComponentProps, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useIncoming } from '../../incoming';
+import { SlidingTabPill, TabPillFrame } from '../../motion';
 import { useShop } from '../../store';
 import { templates } from '../../templates';
+import { glass, palette, radius, space, type } from '../../theme';
 import { colors, styles } from '../../ui';
-
-const OBSIDIAN = '#111827';
-const GREEN = '#0c831f';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -24,7 +23,7 @@ const TAB_ICONS: Record<string, { off: IconName; on: IconName }> = {
 
 type CustomTabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
 
-/** Floating frosted-glass bottom tab bar matching the buyer/viewer navbar aesthetic. */
+/** Floating frosted-glass bottom tab bar with spring-gliding active pill. */
 function GlassTabBar({
   state,
   descriptors,
@@ -34,17 +33,13 @@ function GlassTabBar({
   waiting,
 }: CustomTabBarProps & { sellsServices: boolean; waiting: number }) {
   const { bottom } = useSafeAreaInsets();
-  const glassWebStyle =
-    Platform.OS === 'web'
-      ? ({
-          backdropFilter: 'blur(20px) saturate(180%)',
-          WebkitBackdropFilter: 'blur(20px) saturate(180%)',
-        } as Record<string, string>)
-      : {};
+  const [frames, setFrames] = useState<Record<string, TabPillFrame>>({});
+  const activeKey = state.routes[state.index]?.key;
 
   return (
-    <View style={[own.outer, { paddingBottom: Math.max(12, bottom) }]} pointerEvents="box-none">
-      <View style={[own.pill, glassWebStyle]}>
+    <View style={[own.outer, { paddingBottom: Math.max(space.md, bottom) }]} pointerEvents="box-none">
+      <View style={[own.pill, glass.strong]}>
+        <SlidingTabPill frame={activeKey ? frames[activeKey] : undefined} color={palette.obsidian} />
         {state.routes.map((route, index) => {
           const isFocused = state.index === index;
           const { options } = descriptors[route.key];
@@ -77,14 +72,22 @@ function GlassTabBar({
               accessibilityRole="button"
               accessibilityState={{ selected: isFocused }}
               accessibilityLabel={label}
+              onLayout={(e) => {
+                const { x, width, height } = e.nativeEvent.layout;
+                setFrames((prev) => {
+                  const old = prev[route.key];
+                  if (old && old.x === x && old.width === width && old.height === height) return prev;
+                  return { ...prev, [route.key]: { x, width, height } };
+                });
+              }}
               onPress={onPress}
-              style={({ pressed }) => [own.tab, isFocused && own.tabOn, pressed && styles.pressed]}
+              style={({ pressed }) => [own.tab, pressed && styles.pressed]}
             >
               <View style={own.iconWrap}>
                 <Ionicons
                   name={isFocused ? iconPair.on : iconPair.off}
                   size={19}
-                  color={isFocused ? '#fff' : OBSIDIAN}
+                  color={isFocused ? '#fff' : palette.obsidian}
                 />
                 {!!badge && (
                   <View style={own.badge}>
@@ -116,7 +119,7 @@ export default function TabsLayout() {
         tabBarActiveTintColor: colors.primary,
         sceneStyle: { backgroundColor: colors.bg },
         headerStyle: { backgroundColor: colors.card },
-        headerTintColor: OBSIDIAN,
+        headerTintColor: palette.obsidian,
       }}
       tabBar={(props) => (
         <GlassTabBar {...props} sellsServices={template.sellsServices} waiting={waiting} />
@@ -143,8 +146,8 @@ const own = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    paddingHorizontal: 12,
-    paddingTop: 6,
+    paddingHorizontal: space.sm,
+    paddingTop: space.sm,
     alignItems: 'center',
     zIndex: 40,
   },
@@ -154,43 +157,35 @@ const own = StyleSheet.create({
     justifyContent: 'space-between',
     width: '100%',
     maxWidth: 500,
-    padding: 5,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.78)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.92)',
-    elevation: 14,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.16,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 8 },
+    padding: space.xs,
+    borderRadius: radius.pill,
   },
   tab: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
+    paddingVertical: space.sm,
     paddingHorizontal: 2,
-    borderRadius: 999,
+    borderRadius: radius.pill,
     gap: 2,
+    zIndex: 1,
   },
-  tabOn: { backgroundColor: OBSIDIAN },
   iconWrap: { position: 'relative' },
   badge: {
     position: 'absolute',
-    top: -5,
+    top: -4,
     right: -10,
     minWidth: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: GREEN,
+    backgroundColor: palette.accent,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
     borderWidth: 1.5,
     borderColor: '#fff',
   },
-  badgeText: { color: '#fff', fontSize: 9, fontWeight: '900' },
-  label: { fontSize: 10, fontWeight: '700', color: '#475569' },
+  badgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  label: { ...type.caption, fontSize: 11, color: '#475569' },
   labelOn: { color: '#fff' },
 });

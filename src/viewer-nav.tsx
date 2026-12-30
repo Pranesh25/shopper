@@ -1,21 +1,22 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, usePathname } from 'expo-router';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SlidingTabPill, TabPillFrame } from './motion';
 import { useStore } from './store';
+import { glass, palette, radius, space, type } from './theme';
 import { styles } from './ui';
-
-const OBSIDIAN = '#111827';
-const GREEN = '#0c831f';
 
 type NavKey = 'explore' | 'orders' | 'cart' | 'profile';
 
-/** Floating frosted-glass bottom navigation bar for buyer/viewer screens. */
+/** Floating frosted-glass bottom navigation bar with spring-gliding active pill for buyer/viewer screens. */
 export function ViewerNav() {
   const { t, cart, isViewer } = useStore();
   const pathname = usePathname();
   const { bottom } = useSafeAreaInsets();
+  const [frames, setFrames] = useState<Partial<Record<NavKey, TabPillFrame>>>({});
   const count = cart.reduce((sum, line) => sum + line.qty, 0);
 
   const active: NavKey =
@@ -66,17 +67,10 @@ export function ViewerNav() {
     },
   ];
 
-  const glassWebStyle =
-    Platform.OS === 'web'
-      ? ({
-          backdropFilter: 'blur(20px) saturate(180%)',
-          WebkitBackdropFilter: 'blur(20px) saturate(180%)',
-        } as Record<string, string>)
-      : {};
-
   return (
-    <View style={[own.outer, { paddingBottom: Math.max(12, bottom) }]} pointerEvents="box-none">
-      <View style={[own.pill, glassWebStyle]}>
+    <View style={[own.outer, { paddingBottom: Math.max(space.md, bottom) }]} pointerEvents="box-none">
+      <View style={[own.pill, glass.strong]}>
+        <SlidingTabPill frame={frames[active]} color={palette.obsidian} />
         {items.map((item) => {
           const isOn = active === item.key;
           return (
@@ -84,14 +78,22 @@ export function ViewerNav() {
               key={item.key}
               accessibilityRole="button"
               accessibilityState={{ selected: isOn }}
+              onLayout={(e) => {
+                const { x, width, height } = e.nativeEvent.layout;
+                setFrames((prev) => {
+                  const old = prev[item.key];
+                  if (old && old.x === x && old.width === width && old.height === height) return prev;
+                  return { ...prev, [item.key]: { x, width, height } };
+                });
+              }}
               onPress={item.onPress}
-              style={({ pressed }) => [own.tab, isOn && own.tabOn, pressed && styles.pressed]}
+              style={({ pressed }) => [own.tab, pressed && styles.pressed]}
             >
               <View style={own.iconWrap}>
                 <Ionicons
                   name={isOn ? item.iconOn : item.icon}
                   size={20}
-                  color={isOn ? '#fff' : OBSIDIAN}
+                  color={isOn ? '#fff' : palette.obsidian}
                 />
                 {!!item.badge && (
                   <View style={own.badge}>
@@ -116,8 +118,8 @@ const own = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    paddingHorizontal: 14,
-    paddingTop: 6,
+    paddingHorizontal: space.md,
+    paddingTop: space.sm,
     alignItems: 'center',
     zIndex: 40,
   },
@@ -127,45 +129,35 @@ const own = StyleSheet.create({
     justifyContent: 'space-between',
     width: '100%',
     maxWidth: 460,
-    padding: 6,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.78)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.92)',
-    elevation: 14,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.16,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 8 },
+    padding: space.xs,
+    borderRadius: radius.pill,
   },
   tab: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 4,
-    borderRadius: 999,
+    paddingVertical: space.sm,
+    paddingHorizontal: space.xs,
+    borderRadius: radius.pill,
     gap: 2,
-  },
-  tabOn: {
-    backgroundColor: OBSIDIAN,
+    zIndex: 1,
   },
   iconWrap: { position: 'relative' },
   badge: {
     position: 'absolute',
-    top: -5,
+    top: -4,
     right: -10,
     minWidth: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: GREEN,
+    backgroundColor: palette.accent,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
     borderWidth: 1.5,
     borderColor: '#fff',
   },
-  badgeText: { color: '#fff', fontSize: 9, fontWeight: '900' },
-  label: { fontSize: 10, fontWeight: '700', color: '#475569' },
+  badgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  label: { ...type.caption, fontSize: 11, color: '#475569' },
   labelOn: { color: '#fff' },
 });

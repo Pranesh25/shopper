@@ -3,7 +3,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Animated,
   Easing,
   Image,
@@ -43,6 +42,7 @@ import { ITEM_CATEGORIES, SERVICE_CATEGORIES, SubCategory } from '../categories'
 import { canSellOnline } from '../compliance';
 import { Coords, currentPosition } from '../location';
 import { money } from '../logic';
+import { HoldConfirmButton, OriginMenu, ProgressButton, Skeleton, SkeletonHandoff } from '../motion';
 import { statusText, useMyOrders } from '../orders';
 import { prefixScore, rankSuggestions, SearchSuggestions, Suggestion } from '../search';
 import { ShopMap } from '../shop-map';
@@ -125,36 +125,46 @@ export default function Browse() {
   const [mapAnim] = useState(() => new Animated.Value(targetMapHeight));
   const lastScrollY = useRef(0);
   const hiddenRef = useRef(false);
+  const scrollLockUntil = useRef(0);
 
   useEffect(() => {
     Animated.timing(mapAnim, {
       toValue: targetMapHeight,
-      duration: 220,
+      duration: 160,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start();
   }, [mapAnim, targetMapHeight]);
 
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const y = Math.max(0, event.nativeEvent.contentOffset.y);
-    const delta = y - lastScrollY.current;
-    lastScrollY.current = y;
-
-    if (y <= 12) {
-      if (hiddenRef.current) {
-        hiddenRef.current = false;
-        setMapHidden(false);
-      }
-      return;
-    }
-    if (delta > 10 && y > 36 && !hiddenRef.current) {
-      hiddenRef.current = true;
-      setMapHidden(true);
-    } else if (delta < -10 && hiddenRef.current) {
-      hiddenRef.current = false;
-      setMapHidden(false);
-    }
+  const setMapVisibility = useCallback((hide: boolean) => {
+    if (hiddenRef.current === hide) return;
+    hiddenRef.current = hide;
+    scrollLockUntil.current = Date.now() + 500;
+    setMapHidden(hide);
   }, []);
+
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = Math.max(0, event.nativeEvent.contentOffset.y);
+      const delta = y - lastScrollY.current;
+      lastScrollY.current = y;
+
+      // Ignore synthetic scroll shifts triggered by the map collapsing/expanding.
+      if (Date.now() < scrollLockUntil.current) return;
+
+      // Swipe up (scrolling down into results) → hide map swiftly so full screen is yours.
+      if (!hiddenRef.current && y > 32 && delta > 8) {
+        setMapVisibility(true);
+        return;
+      }
+
+      // Only reveal automatically once scrolled all the way back to the very top.
+      if (hiddenRef.current && y <= 2 && delta < -2) {
+        setMapVisibility(false);
+      }
+    },
+    [setMapVisibility],
+  );
 
   const locate = useCallback(
     () =>
@@ -590,8 +600,7 @@ export default function Browse() {
 
   const cycleMap = () => {
     if (hiddenRef.current) {
-      hiddenRef.current = false;
-      setMapHidden(false);
+      setMapVisibility(false);
       setMapMode('split');
       return;
     }
@@ -663,21 +672,38 @@ export default function Browse() {
               accessibilityRole="button"
               accessibilityLabel={t('showFullMap')}
               onPress={() => {
-                hiddenRef.current = false;
-                setMapHidden(false);
+                setMapVisibility(false);
               }}
               style={({ pressed }) => [own.circleBtn, pressed && styles.pressed]}
             >
               <Ionicons name="map-outline" size={17} color={OBSIDIAN} />
             </Pressable>
           )}
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setLang(lang === 'en' ? 'hi' : 'en')}
-            style={({ pressed }) => [own.circleBtn, pressed && styles.pressed]}
+          <OriginMenu
+            accessibilityLabel="Menu"
+            triggerStyle={own.circleBtn}
+            items={[
+              {
+                label: lang === 'en' ? 'हिंदी में देखें' : 'Switch to English',
+                icon: 'language-outline',
+                onPress: () => setLang(lang === 'en' ? 'hi' : 'en'),
+              },
+              ...(isViewer
+                ? [
+                    { label: t('myOrders'), icon: 'receipt-outline' as const, onPress: () => router.push('/my-orders') },
+                    { label: t('mySettings'), icon: 'person-outline' as const, onPress: () => router.push('/profile') },
+                  ]
+                : []),
+              ...(search || text.trim()
+                ? [{ label: t('clearFilter'), icon: 'refresh-outline' as const, onPress: resetFilters }]
+                : []),
+              ...(!isGuest
+                ? [{ label: t('logout'), icon: 'log-out-outline' as const, danger: true, onPress: logout }]
+                : []),
+            ]}
           >
-            <Text style={own.langChipText}>{lang === 'en' ? 'हि' : 'EN'}</Text>
-          </Pressable>
+            <Ionicons name="ellipsis-vertical" size={17} color={OBSIDIAN} />
+          </OriginMenu>
 
           {isGuest ? (
             <Pressable
@@ -943,11 +969,26 @@ export default function Browse() {
             </View>
           )}
 
-          {/* Error / Loading / Empty states */}
+          {/* Error / Skeleton handoff / Empty states */}
           {!loaded && (
-            <View style={own.centerState}>
-              <ActivityIndicator color={BLINKIT_GREEN} />
-            </View>
+            <SkeletonHandoff
+              ready={false}
+              skeleton={
+                <View style={own.skeletonList}>
+                  {[0, 1, 2].map((idx) => (
+                    <View key={idx} style={own.skeletonCard}>
+                      <Skeleton width={56} height={56} rounded={16} />
+                      <View style={own.skeletonBody}>
+                        <Skeleton width="68%" height={16} />
+                        <Skeleton width="44%" height={12} />
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              }
+            >
+              <View />
+            </SkeletonHandoff>
           )}
           {!!loaded?.error && <Failure>{`${t('errLoad')} (${loaded.error})`}</Failure>}
           {visibleShops?.length === 0 && offers.length === 0 && (
@@ -1226,10 +1267,12 @@ export default function Browse() {
                 <Chips options={shopTypes.map((value) => ({ value, label: label(value) }))} value={chosen} onChange={setChosen} />
               )}
               {askType && (
-                <Button
-                  label={sent?.sending ? t('wait') : t('askNearbyBtn', { type: label(askType) })}
+                <ProgressButton
+                  kind="dark"
+                  label={t('askNearbyBtn', { type: label(askType) })}
+                  loadingLabel={t('wait')}
+                  loading={!!sent?.sending}
                   onPress={() => void startLiveSearch()}
-                  disabled={!!sent?.sending}
                 />
               )}
             </View>
@@ -1278,7 +1321,13 @@ export default function Browse() {
                     </View>
                   )}
                   <View style={styles.flex}>
-                    <Button small kind="danger" label={t('radarCancel')} onPress={() => void stopLiveSearch()} disabled={dispatchBusy} />
+                    <HoldConfirmButton
+                      small
+                      label={t('radarCancel')}
+                      holdingLabel={t('radarCancel')}
+                      disabled={dispatchBusy}
+                      onConfirm={() => void stopLiveSearch()}
+                    />
                   </View>
                 </View>
               )}
@@ -1750,7 +1799,7 @@ const own = StyleSheet.create({
   catFilterTileActive: { backgroundColor: OBSIDIAN, borderColor: OBSIDIAN },
   catFilterText: { flex: 1, fontSize: 13, fontWeight: '700', color: OBSIDIAN },
   catFilterTextActive: { color: '#fff' },
-  input: { flex: 1, paddingVertical: 11, fontSize: 15, fontWeight: '500', color: OBSIDIAN },
+  input: { flex: 1, paddingVertical: 11, fontSize: 16, fontWeight: '500', color: OBSIDIAN },
   suggestDropdown: { width: '100%', maxWidth: 560, alignSelf: 'center', marginTop: 8 },
   sheetBody: { padding: 14, gap: 14, width: '100%', maxWidth: 588, alignSelf: 'center' },
 
@@ -1867,6 +1916,18 @@ const own = StyleSheet.create({
   radarPulseDone: { backgroundColor: '#4b5563' },
   radarTitle: { color: '#fff', fontSize: 15, fontWeight: '800' },
   radarSub: { color: '#d1d5db', fontSize: 12, fontWeight: '600', marginTop: 2 },
+  skeletonList: { gap: 16, paddingVertical: 8 },
+  skeletonCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    padding: 16,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.75)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.9)',
+  },
+  skeletonBody: { flex: 1, gap: 8 },
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   gridCard: {

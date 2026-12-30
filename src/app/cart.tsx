@@ -7,6 +7,7 @@ import { Fulfillment, online, placeOrder, viewShop, ViewedShop } from '../backen
 import { AddButton, cartTotal } from '../cart';
 import { localShopToViewed } from '../shop-preview';
 import { callShop, money, openDirections, openWhatsApp, round, shareText, shortDateTime } from '../logic';
+import { AnimatedPrice, HoldConfirmButton, ProgressButton } from '../motion';
 import { useStore } from '../store';
 import { Button, Card, Chips, colors, Failure, Field, Heading, Muted, Row, Screen, styles } from '../ui';
 import { ViewerNav } from '../viewer-nav';
@@ -252,7 +253,7 @@ export default function Cart() {
                 )}
                 <View style={own.invTotalRow}>
                   <Text style={own.invTotalLabel}>{t('grandTotal')}</Text>
-                  <Text style={own.invTotalVal}>{total}</Text>
+                  <AnimatedPrice value={total} style={own.invTotalVal} />
                 </View>
 
                 <Pressable
@@ -274,14 +275,10 @@ export default function Cart() {
               {!!shop && (
                 <>
                   <Muted>{t('orderNote')}</Muted>
-                  <Button
-                    label={
-                      !isViewer
-                        ? t('signInToOrder')
-                        : sending === id
-                          ? t('wait')
-                          : t('placeOrder')
-                    }
+                  <ProgressButton
+                    label={!isViewer ? t('signInToOrder') : t('placeOrder')}
+                    loadingLabel={t('wait')}
+                    loading={sending === id}
                     onPress={() => order(id, lines, fulfillment, deliveryAddress, note)}
                     disabled={!!sending || lines.some((line) => line.missing) || (isViewer && belowMin)}
                   />
@@ -303,7 +300,7 @@ export default function Cart() {
                   </View>
                 </>
               )}
-              <Button small kind="danger" label={t('clear')} onPress={() => clearShop(id)} />
+              <HoldConfirmButton small label={t('clear')} holdingLabel={t('confirmDelete')} onConfirm={() => clearShop(id)} />
             </Card>
           );
         })}

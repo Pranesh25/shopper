@@ -10,43 +10,49 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { HoldConfirmButton } from './motion';
 import { useStore } from './store';
+import { AmbientBackdrop, glass, palette, radius, space, type } from './theme';
 
 export const colors = {
-  bg: '#f6f5f1',
-  card: '#ffffff',
-  text: '#1c2321',
-  muted: '#6b7471',
-  line: '#e3e1da',
-  primary: '#0f766e',
-  soft: '#e0f2ef',
-  danger: '#b42318',
-  good: '#15803d',
+  bg: palette.bg,
+  card: palette.surface,
+  text: palette.text,
+  muted: palette.muted,
+  line: palette.line,
+  primary: palette.primary,
+  soft: palette.soft,
+  danger: palette.danger,
+  good: palette.good,
 };
 
-/** The scrolling body of every screen, kept clear of the keyboard and the home bar. */
-export function Screen({ children }: { children: ReactNode }) {
+/** The scrolling body of every screen on an 8pt grid with subtle ambient lighting, kept clear of keyboard and home bar. */
+export function Screen({ children, ambient = true }: { children: ReactNode; ambient?: boolean }) {
   const { bottom } = useSafeAreaInsets();
   const { t, notSaved } = useStore();
   return (
-    <ScrollView
-      style={styles.flex}
-      contentContainerStyle={[styles.screen, { paddingBottom: 104 + bottom }]}
-      // iPhone: makes room for the keyboard and scrolls to the field being typed in.
-      automaticallyAdjustKeyboardInsets
-      keyboardDismissMode="on-drag"
-      keyboardShouldPersistTaps="handled"
-    >
-      <Failure>{notSaved ? t('notSaved') : ''}</Failure>
-      {children}
-    </ScrollView>
+    <View style={styles.flex}>
+      {ambient && <AmbientBackdrop />}
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={[styles.screen, { paddingBottom: 104 + bottom }]}
+        // iPhone: makes room for the keyboard and scrolls to the field being typed in.
+        automaticallyAdjustKeyboardInsets
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+      >
+        <Failure>{notSaved ? t('notSaved') : ''}</Failure>
+        {children}
+      </ScrollView>
+    </View>
   );
 }
 
-export function Card({ children, onPress }: { children: ReactNode; onPress?: () => void }) {
-  if (!onPress) return <View style={styles.card}>{children}</View>;
+export function Card({ children, onPress, glassed }: { children: ReactNode; onPress?: () => void; glassed?: boolean }) {
+  const surface = glassed ? [styles.card, glass.light] : styles.card;
+  if (!onPress) return <View style={surface}>{children}</View>;
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [surface, pressed && styles.pressed]}>
       {children}
     </Pressable>
   );
@@ -93,25 +99,31 @@ export function Button({ label, onPress, kind = 'primary', small, disabled }: Bu
   );
 }
 
-/** A delete button that needs a second tap, so nothing is lost by accident. */
+/** A hold-to-confirm delete button so nothing is lost by accident. */
 export function DeleteButton({ onConfirm, small }: { onConfirm: () => void; small?: boolean }) {
   const { t } = useStore();
-  const [armed, setArmed] = useState(false);
-  return (
-    <Button
-      small={small}
-      kind="danger"
-      label={t(armed ? 'confirmDelete' : 'delete')}
-      onPress={() => (armed ? onConfirm() : setArmed(true))}
-    />
-  );
+  return <HoldConfirmButton small={small} label={t('delete')} holdingLabel={t('confirmDelete')} onConfirm={onConfirm} />;
 }
 
 export function Field({ label, ...props }: TextInputProps & { label: string }) {
+  const [focused, setFocused] = useState(false);
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput accessibilityLabel={label} placeholderTextColor="#9aa19e" {...props} style={styles.input} />
+      <TextInput
+        accessibilityLabel={label}
+        placeholderTextColor="#94a3b8"
+        {...props}
+        onFocus={(e) => {
+          setFocused(true);
+          props.onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          props.onBlur?.(e);
+        }}
+        style={[styles.input, focused && styles.inputFocus, props.style]}
+      />
     </View>
   );
 }
@@ -154,26 +166,56 @@ export const Failure = ({ children }: { children: ReactNode }) => (children ? <T
 
 export const styles = StyleSheet.create({
   flex: { flex: 1 },
-  screen: { padding: 16, gap: 12, width: '100%', maxWidth: 560, alignSelf: 'center' },
-  card: { backgroundColor: colors.card, borderRadius: 14, padding: 14, gap: 8, borderWidth: 1, borderColor: colors.line },
-  pressed: { opacity: 0.6 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  title: { fontSize: 16, fontWeight: '600', color: colors.text },
-  heading: { fontSize: 18, fontWeight: '700', color: colors.text, marginTop: 6 },
-  muted: { fontSize: 14, color: colors.muted },
-  failure: { fontSize: 14, color: colors.danger },
-  big: { fontSize: 24, fontWeight: '700', color: colors.text },
-  button: { borderRadius: 12, paddingVertical: 14, paddingHorizontal: 16, alignItems: 'center' },
-  small: { paddingVertical: 8, paddingHorizontal: 12 },
+  screen: { padding: space.md, gap: space.md, width: '100%', maxWidth: 560, alignSelf: 'center' },
+  card: {
+    ...glass.light,
+    borderRadius: radius.md,
+    padding: space.md,
+    gap: space.sm,
+  },
+  pressed: { opacity: 0.7 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  // 4 font types only: display (24), title (18), body (16), caption (12)
+  big: { ...type.display },
+  heading: { ...type.title, marginTop: space.xs },
+  title: { ...type.body, fontWeight: '700' },
+  muted: { ...type.caption },
+  failure: { ...type.caption, color: colors.danger },
+  button: {
+    borderRadius: radius.md,
+    paddingVertical: space.md - 2,
+    paddingHorizontal: space.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  small: { paddingVertical: space.sm, paddingHorizontal: space.md - 4 },
   primary: { backgroundColor: colors.primary },
   soft: { backgroundColor: colors.soft },
-  danger: { backgroundColor: '#fdecea' },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  field: { gap: 4 },
-  label: { fontSize: 14, color: colors.muted },
-  input: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 12, fontSize: 16, color: colors.text },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 14 },
-  chipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  chipText: { fontSize: 15, color: colors.text },
+  danger: { backgroundColor: palette.dangerSoft },
+  buttonText: { ...type.body, color: '#fff', fontWeight: '700' },
+  field: { gap: space.xs },
+  label: { ...type.caption },
+  input: {
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.md,
+    padding: space.md - 4,
+    ...type.body,
+  },
+  inputFocus: {
+    borderColor: colors.primary,
+    backgroundColor: '#fff',
+  },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chip: {
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+    borderRadius: radius.pill,
+    paddingVertical: space.sm,
+    paddingHorizontal: space.md,
+  },
+  chipOn: { backgroundColor: palette.obsidian, borderColor: palette.obsidian },
+  chipText: { ...type.caption, color: colors.text },
 });

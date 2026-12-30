@@ -57,6 +57,24 @@ function Screens() {
 
   const showSplash = ready && !splashDone && !data && !isViewer;
 
+  // Prevent mobile browser auto-zoom and horizontal overflow on web SPA mode.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    let meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.setAttribute('name', 'viewport');
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute(
+      'content',
+      'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover',
+    );
+    document.documentElement.style.overflowX = 'hidden';
+    document.body.style.overflowX = 'hidden';
+    document.body.style.overscrollBehaviorY = 'none';
+  }, []);
+
   useEffect(() => {
     if (showSplash) markSplashSeen();
     else if (ready && (data || isViewer)) markSplashSeen();
