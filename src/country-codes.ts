@@ -287,3 +287,33 @@ export function toE164(dialCode: string, national: string): string {
   const natDigits = national.replace(/\D/g, '');
   return `+${dialDigits}${natDigits}`;
 }
+
+/** Splits an E.164 or raw phone string into { country, national } without doubling "+91 91". */
+export function splitPhoneNumber(raw?: string | null): { country: CountryCode; national: string } {
+  const trimmed = (raw ?? '').trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return { country: DEFAULT_COUNTRY, national: '' };
+
+  if (digits.length === 10) {
+    return { country: DEFAULT_COUNTRY, national: digits };
+  }
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return { country: DEFAULT_COUNTRY, national: digits.slice(2) };
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return { country: DEFAULT_COUNTRY, national: digits.slice(1) };
+  }
+
+  // Match longest known dial code when prefixed with '+' or >10 digits.
+  const sorted = [...COUNTRIES].sort((a, b) => b.dial.length - a.dial.length);
+  for (const country of sorted) {
+    const dialDigits = country.dial.replace(/\D/g, '');
+    if (digits.startsWith(dialDigits) && digits.length > dialDigits.length) {
+      const rest = digits.slice(dialDigits.length);
+      if (rest.length >= 6 && rest.length <= 15) {
+        return { country, national: rest };
+      }
+    }
+  }
+  return { country: DEFAULT_COUNTRY, national: digits.slice(-10) };
+}

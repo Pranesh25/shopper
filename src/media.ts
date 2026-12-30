@@ -4,12 +4,13 @@ import { uploadShopMedia } from './backend';
 
 export type PhotoSource = 'camera' | 'library';
 
-/** Opens the camera or file/photo library and returns an uploaded URL (or inline data URI fallback). */
-export async function pickAndUploadPhoto(
-  shopId: string,
+export type LocalPhoto = { previewUri: string; base64: string; mime: string };
+
+/** Picks a photo from camera/gallery locally without uploading yet (useful before a shop ID exists). */
+export async function pickLocalPhoto(
   kind: 'logo' | 'banner' | 'item',
   source: PhotoSource = 'library',
-): Promise<string | null> {
+): Promise<LocalPhoto | null> {
   const permission =
     source === 'camera'
       ? await ImagePicker.requestCameraPermissionsAsync()
@@ -30,7 +31,23 @@ export async function pickAndUploadPhoto(
       ? await ImagePicker.launchCameraAsync(options)
       : await ImagePicker.launchImageLibraryAsync(options);
 
-  const base64 = result.assets?.[0]?.base64;
-  if (result.canceled || !base64) return null;
-  return uploadShopMedia(shopId, kind, base64, result.assets[0].mimeType ?? undefined);
+  const asset = result.assets?.[0];
+  if (result.canceled || !asset?.base64) return null;
+  const mime = asset.mimeType ?? 'image/jpeg';
+  return {
+    previewUri: `data:${mime};base64,${asset.base64}`,
+    base64: asset.base64,
+    mime,
+  };
+}
+
+/** Opens the camera or file/photo library and returns an uploaded URL (or inline data URI fallback). */
+export async function pickAndUploadPhoto(
+  shopId: string,
+  kind: 'logo' | 'banner' | 'item',
+  source: PhotoSource = 'library',
+): Promise<string | null> {
+  const picked = await pickLocalPhoto(kind, source);
+  if (!picked) return null;
+  return uploadShopMedia(shopId, kind, picked.base64, picked.mime);
 }

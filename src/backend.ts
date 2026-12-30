@@ -329,7 +329,28 @@ export async function insertShop(ownerName: string, shop: Shop): Promise<Shop> {
     .select('*')
     .single();
   if (error) throw error;
-  return { ...shop, id: data.id, code: data.code, slug: data.slug ?? shop.slug };
+
+  // visible, lat, and lng are update-only columns per RLS grants — save them right after creation.
+  const patch: Record<string, unknown> = {};
+  if (shop.visible !== undefined) patch.visible = shop.visible;
+  if (shop.lat !== undefined) patch.lat = shop.lat;
+  if (shop.lng !== undefined) patch.lng = shop.lng;
+
+  let finalLogoUrl = shop.logoUrl ?? '';
+  if (finalLogoUrl.startsWith('data:')) {
+    const match = finalLogoUrl.match(/^data:([^;]+);base64,(.+)$/);
+    if (match) {
+      finalLogoUrl = await uploadShopMedia(data.id, 'logo', match[2], match[1]);
+      patch.logo_url = finalLogoUrl;
+    }
+  }
+
+  if (Object.keys(patch).length > 0) {
+    const { error: updateErr } = await client().from('shops').update(patch).eq('id', data.id);
+    if (updateErr) console.warn('Could not save shop location/visibility/logo', updateErr);
+  }
+
+  return { ...shop, id: data.id, code: data.code, slug: data.slug ?? shop.slug, logoUrl: finalLogoUrl };
 }
 
 /** Uploads a picked image (base64) to Supabase Storage "shop-media", or falls back to a data URI. */
