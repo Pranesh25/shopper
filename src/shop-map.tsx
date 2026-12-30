@@ -1,7 +1,8 @@
 // The map on phones. shop-map.web.tsx stands in for it in a browser.
+import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import MapView, { Marker, Polyline } from 'react-native-maps';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import MapView, { Marker, Polyline, Region } from 'react-native-maps';
 
 import { Coords } from './location';
 import { colors } from './ui';
@@ -21,7 +22,10 @@ export type Pin = Coords & {
 };
 export type MapProps = { center?: Coords; pins: Pin[]; onOpen: (id: string) => void };
 
-const around = (point: Coords, delta: number) => ({
+const MIN_DELTA = 0.0008;
+const MAX_DELTA = 80;
+
+const around = (point: Coords, delta: number): Region => ({
   latitude: point.lat,
   longitude: point.lng,
   latitudeDelta: delta,
@@ -32,75 +36,135 @@ const INDIA = { lat: 22.5, lng: 79 };
 export function ShopMap({ center, pins, onOpen }: MapProps) {
   const map = useRef<MapView>(null);
   const focus = center ?? pins[0];
-  const lat = focus?.lat;
-  const lng = focus?.lng;
+  const initialRegion: Region = focus ? around(focus, 0.024) : around(INDIA, 30);
+  const regionRef = useRef<Region>(initialRegion);
+  const lastFocusKey = useRef<string | null>(null);
 
   const main = pins.find((pin) => pin.route === 'main');
+  const focusLat = focus?.lat;
+  const focusLng = focus?.lng;
   const mainLat = main?.lat;
   const mainLng = main?.lng;
 
+  // Only re-center when the user's location or selected route target actually changes,
+  // so zooming and panning are never undone by routine pin refreshes.
   useEffect(() => {
-    if (lat === undefined || lng === undefined) return;
-    const far = mainLat !== undefined && mainLng !== undefined && Math.abs(mainLat - lat) + Math.abs(mainLng - lng) > 0.002;
+    if (focusLat === undefined || focusLng === undefined) return;
+    const key = [
+      focusLat.toFixed(4),
+      focusLng.toFixed(4),
+      mainLat !== undefined ? mainLat.toFixed(4) : '',
+      mainLng !== undefined ? mainLng.toFixed(4) : '',
+    ].join('|');
+    if (lastFocusKey.current === key) return;
+    lastFocusKey.current = key;
+
+    const far =
+      mainLat !== undefined &&
+      mainLng !== undefined &&
+      Math.abs(mainLat - focusLat) + Math.abs(mainLng - focusLng) > 0.002;
     if (!far) {
-      map.current?.animateToRegion(around({ lat, lng }, mainLat === undefined ? 0.024 : 0.007));
+      const next = around({ lat: focusLat, lng: focusLng }, mainLat === undefined ? 0.024 : 0.007);
+      regionRef.current = next;
+      map.current?.animateToRegion(next, 240);
       return;
     }
     map.current?.fitToCoordinates(
       [
-        { latitude: lat, longitude: lng },
+        { latitude: focusLat, longitude: focusLng },
         { latitude: mainLat, longitude: mainLng! },
       ],
       { edgePadding: { top: 90, right: 60, bottom: 70, left: 60 }, animated: true },
     );
-  }, [lat, lng, mainLat, mainLng]);
+  }, [focusLat, focusLng, mainLat, mainLng]);
+
+  const zoomBy = (factor: number) => {
+    const current = regionRef.current ?? initialRegion;
+    const next: Region = {
+      latitude: current.latitude,
+      longitude: current.longitude,
+      latitudeDelta: Math.min(MAX_DELTA, Math.max(MIN_DELTA, current.latitudeDelta * factor)),
+      longitudeDelta: Math.min(MAX_DELTA, Math.max(MIN_DELTA, current.longitudeDelta * factor)),
+    };
+    regionRef.current = next;
+    map.current?.animateToRegion(next, 180);
+  };
 
   return (
-    <MapView
-      ref={map}
-      style={StyleSheet.absoluteFill}
-      initialRegion={focus ? around(focus, 0.024) : around(INDIA, 30)}
-      showsUserLocation={!!center}
-      showsMyLocationButton={false}
-      showsCompass={false}
-    >
-      {center &&
-        pins
-          .filter((pin) => pin.route)
-          .map((pin) => (
-            <Polyline
-              key={`${pin.id}-${pin.route}`}
-              coordinates={[
-                { latitude: center.lat, longitude: center.lng },
-                { latitude: pin.lat, longitude: pin.lng },
-              ]}
-              strokeColor={pin.route === 'main' ? '#111827' : '#64748b'}
-              strokeWidth={pin.route === 'main' ? 4 : 2}
-              lineDashPattern={pin.route === 'main' ? undefined : [6, 6]}
-            />
-          ))}
-      {pins.map((pin) => {
-        const bg = pin.highlight ? colors.good : pin.route === 'main' ? '#111827' : (pin.color || '#111827');
-        return (
-          <Marker
-            key={`${pin.id}-${pin.highlight ? 'replied' : 'listed'}-${pin.route ?? 'std'}`}
-            coordinate={{ latitude: pin.lat, longitude: pin.lng }}
-            title={pin.title}
-            description={pin.subtitle}
-            onPress={() => onOpen(pin.id)}
-          >
-            <View style={own.markerWrap}>
-              <View style={[own.pill, { backgroundColor: bg }]}>
-                <Text style={own.pillText} numberOfLines={1}>
-                  {pin.badge || pin.title}
-                </Text>
+    <View style={StyleSheet.absoluteFill}>
+      <MapView
+        ref={map}
+        style={StyleSheet.absoluteFill}
+        initialRegion={initialRegion}
+        onRegionChangeComplete={(next) => {
+          regionRef.current = next;
+        }}
+        zoomEnabled
+        zoomTapEnabled
+        scrollEnabled
+        zoomControlEnabled={false}
+        showsUserLocation={!!center}
+        showsMyLocationButton={false}
+        showsCompass={false}
+      >
+        {center &&
+          pins
+            .filter((pin) => pin.route)
+            .map((pin) => (
+              <Polyline
+                key={`${pin.id}-${pin.route}`}
+                coordinates={[
+                  { latitude: center.lat, longitude: center.lng },
+                  { latitude: pin.lat, longitude: pin.lng },
+                ]}
+                strokeColor={pin.route === 'main' ? '#111827' : '#64748b'}
+                strokeWidth={pin.route === 'main' ? 4 : 2}
+                lineDashPattern={pin.route === 'main' ? undefined : [6, 6]}
+              />
+            ))}
+        {pins.map((pin) => {
+          const bg = pin.highlight ? colors.good : pin.route === 'main' ? '#111827' : (pin.color || '#111827');
+          return (
+            <Marker
+              key={`${pin.id}-${pin.highlight ? 'replied' : 'listed'}-${pin.route ?? 'std'}`}
+              coordinate={{ latitude: pin.lat, longitude: pin.lng }}
+              title={pin.title}
+              description={pin.subtitle}
+              onPress={() => onOpen(pin.id)}
+            >
+              <View style={own.markerWrap}>
+                <View style={[own.pill, { backgroundColor: bg }]}>
+                  <Text style={own.pillText} numberOfLines={1}>
+                    {pin.badge || pin.title}
+                  </Text>
+                </View>
+                <View style={[own.tail, { borderTopColor: bg }]} />
               </View>
-              <View style={[own.tail, { borderTopColor: bg }]} />
-            </View>
-          </Marker>
-        );
-      })}
-    </MapView>
+            </Marker>
+          );
+        })}
+      </MapView>
+
+      <View style={own.zoomControls}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Zoom in"
+          onPress={() => zoomBy(0.5)}
+          style={({ pressed }) => [own.zoomBtn, own.zoomTop, pressed && own.zoomPressed]}
+        >
+          <Ionicons name="add" size={20} color="#111827" />
+        </Pressable>
+        <View style={own.zoomDivider} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Zoom out"
+          onPress={() => zoomBy(2)}
+          style={({ pressed }) => [own.zoomBtn, own.zoomBottom, pressed && own.zoomPressed]}
+        >
+          <Ionicons name="remove" size={20} color="#111827" />
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -130,4 +194,27 @@ const own = StyleSheet.create({
     borderRightColor: 'transparent',
     marginTop: -1,
   },
+  zoomControls: {
+    position: 'absolute',
+    left: 12,
+    bottom: 26,
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    elevation: 5,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    overflow: 'hidden',
+  },
+  zoomBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomTop: { borderTopLeftRadius: 12, borderTopRightRadius: 12 },
+  zoomBottom: { borderBottomLeftRadius: 12, borderBottomRightRadius: 12 },
+  zoomDivider: { height: 1, backgroundColor: '#e5e7eb' },
+  zoomPressed: { backgroundColor: '#f3f4f6' },
 });

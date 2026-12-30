@@ -419,6 +419,11 @@ export type FoundShop = {
   sellMode?: 'listing' | 'online';
   verificationStatus?: 'unverified' | 'pending' | 'verified';
   gstNumber?: string;
+  fssaiNumber?: string;
+  drugLicenseNumber?: string;
+  pharmacistRegNumber?: string;
+  registrationNumber?: string;
+  shopLicenseNumber?: string;
   taxPercent?: number;
   lat: number | null;
   lng: number | null;
@@ -460,6 +465,11 @@ export type ViewedShop = {
   sellMode?: 'listing' | 'online';
   verificationStatus?: 'unverified' | 'pending' | 'verified';
   gstNumber?: string;
+  fssaiNumber?: string;
+  drugLicenseNumber?: string;
+  pharmacistRegNumber?: string;
+  registrationNumber?: string;
+  shopLicenseNumber?: string;
   taxPercent?: number;
   phone: string;
   lat: number | null;
@@ -494,6 +504,12 @@ const normalizeViewed = (shop: any): ViewedShop => ({
   deliveryFee: Number(shop.deliveryFee ?? shop.delivery_fee ?? 0),
   deliveryMin: Number(shop.deliveryMin ?? shop.delivery_min ?? 0),
   deliveryEta: shop.deliveryEta ?? shop.delivery_eta ?? '',
+  gstNumber: shop.gstNumber ?? shop.gst_number ?? undefined,
+  fssaiNumber: shop.fssaiNumber ?? shop.fssai_number ?? undefined,
+  drugLicenseNumber: shop.drugLicenseNumber ?? shop.drug_license_number ?? undefined,
+  pharmacistRegNumber: shop.pharmacistRegNumber ?? shop.pharmacist_reg_number ?? undefined,
+  registrationNumber: shop.registrationNumber ?? shop.registration_number ?? undefined,
+  shopLicenseNumber: shop.shopLicenseNumber ?? shop.shop_license_number ?? undefined,
   mode: getShopMode(shop.type),
   items: (shop.items ?? []).map((item: any) => ({
     id: item.id,
@@ -543,8 +559,76 @@ export async function viewShopBySlug(slug: string): Promise<ViewedShop | null> {
   return shop ? normalizeViewed(shop) : null;
 }
 
-export async function askShops(word: string, terms: string[], type: ShopType, at: Coords): Promise<{ id: string; asked: number }> {
-  return call('ask_shops', { p_word: word, p_terms: terms, p_type: type, p_lat: at.lat, p_lng: at.lng });
+export type DispatchStatus = 'searching' | 'fulfilled' | 'cancelled' | 'expired';
+export type DispatchState = {
+  id: string;
+  status: DispatchStatus;
+  wave: number;
+  radiusKm: number;
+  expiresAt: string;
+  selectedShopId: string | null;
+  offersCount: number;
+  asked: number;
+  newTargets?: number;
+};
+
+const normalizeDispatch = (row: any): DispatchState => ({
+  id: String(row.id),
+  status: (row.status ?? 'searching') as DispatchStatus,
+  wave: Number(row.wave ?? 1),
+  radiusKm: Number(row.radius_km ?? 1),
+  expiresAt: String(row.expires_at ?? new Date(Date.now() + 10 * 60000).toISOString()),
+  selectedShopId: row.selected_shop_id ?? null,
+  offersCount: Number(row.offers_count ?? 0),
+  asked: Number(row.asked ?? 0),
+  newTargets: row.new_targets === undefined ? undefined : Number(row.new_targets),
+});
+
+/** Fires the Edge Function to fan out Expo Push + Realtime Broadcast alerts (best-effort). */
+export async function triggerDispatchWave(requestId: string, wave?: number) {
+  if (!supabase) return;
+  try {
+    await supabase.functions.invoke('dispatch-request', {
+      body: { action: 'dispatch_wave', requestId, wave },
+    });
+  } catch (problem) {
+    console.warn('Edge dispatch skipped (fallback polling/Realtime active)', problem);
+  }
+}
+
+export async function triggerOfferAlert(requestId: string, shopId: string, price: number) {
+  if (!supabase) return;
+  try {
+    await supabase.functions.invoke('dispatch-request', {
+      body: { action: 'notify_offer', requestId, shopId, price },
+    });
+  } catch (problem) {
+    console.warn('Offer push alert skipped', problem);
+  }
+}
+
+export async function askShops(word: string, terms: string[], type: ShopType, at: Coords): Promise<DispatchState> {
+  const row = await call('ask_shops', { p_word: word, p_terms: terms, p_type: type, p_lat: at.lat, p_lng: at.lng });
+  const state = normalizeDispatch(row);
+  void triggerDispatchWave(state.id, state.wave);
+  return state;
+}
+
+export async function expandRequestWave(id: string): Promise<DispatchState> {
+  const row = await call('expand_request_wave', { p_request: id });
+  const state = normalizeDispatch(row);
+  if ((state.newTargets ?? 0) > 0) {
+    void triggerDispatchWave(state.id, state.wave);
+  }
+  return state;
+}
+
+export async function cancelRequest(id: string): Promise<DispatchState> {
+  return normalizeDispatch(await call('cancel_request', { p_request: id }));
+}
+
+export async function selectRequestOffer(requestId: string, shopId: string): Promise<DispatchState> {
+  return normalizeDispatch(await call('select_request_offer', { p_request: requestId, p_shop: shopId }));
 }
 
 export async function requestOffers(id: string): Promise<Offer[]> {
@@ -564,8 +648,26 @@ export async function incomingRequests(): Promise<Incoming[]> {
   return rows.map((r) => ({ id: r.id, word: r.word, distance: r.distance_km, at: Date.parse(r.created_at) }));
 }
 
-export async function answerRequest(id: string, action: 'offer' | 'later' | 'never', price?: number) {
+export async function answerRequest(
+  id: string,
+  action: 'offer' | 'dismiss' | 'later' | 'never',
+  price?: number,
+  shopId?: string,
+) {
   await call('answer_request', { p_request: id, p_action: action, p_price: price ?? null });
+  if (action === 'offer' && shopId && price) {
+    void triggerOfferAlert(id, shopId, price);
+  }
+}
+
+export async function registerPushToken(token: string, platform: 'ios' | 'android' | 'web') {
+  if (!supabase) return;
+  await call('register_push_token', { p_token: token, p_platform: platform });
+}
+
+export async function unregisterPushToken(token: string) {
+  if (!supabase) return;
+  await call('unregister_push_token', { p_token: token });
 }
 
 export type Fulfillment = 'pickup' | 'delivery';

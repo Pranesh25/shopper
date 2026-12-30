@@ -50,7 +50,14 @@
           "contactsPermission": "Shopper accesses your contacts so you can quickly add customers and their phone numbers."
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#0c831f"
+        }
+      ]
     ],
     "scheme": "shopper"
   }

@@ -10,7 +10,7 @@ import { useNow } from '../use-now';
 
 /** Requests from nearby buyers for things this shop does not list yet. */
 export default function Requests() {
-  const { t, hasShop, update } = useShop();
+  const { t, data, hasShop, update } = useShop();
   const { requests, reload } = useIncoming();
   const now = useNow();
   const [prices, setPrices] = useState<Record<string, string>>({});
@@ -19,14 +19,14 @@ export default function Requests() {
   const [error, setError] = useState('');
   if (!hasShop) return null;
 
-  const answer = async (request: Incoming, action: 'offer' | 'later' | 'never') => {
+  const answer = async (request: Incoming, action: 'offer' | 'dismiss' | 'later' | 'never') => {
     const price = toNumber(prices[request.id] ?? '');
     setSent(false);
     if (action === 'offer' && !(price > 0)) return setError(t('errAmount'));
     setError('');
     setBusy(request.id);
     try {
-      await answerRequest(request.id, action, action === 'offer' ? price : undefined);
+      await answerRequest(request.id, action, action === 'offer' ? price : undefined, data.shop.id);
       if (action === 'offer') {
         // The item joins the shop's list, so buyers find it directly next time.
         const name = request.word.charAt(0).toUpperCase() + request.word.slice(1);
@@ -71,12 +71,13 @@ export default function Requests() {
           <Button label={busy === request.id ? t('wait') : t('haveIt')} onPress={() => answer(request, 'offer')} disabled={!!busy} />
           <View style={styles.row}>
             <View style={styles.flex}>
-              <Button small kind="soft" label={t('notNow')} onPress={() => answer(request, 'later')} disabled={!!busy} />
+              <Button small kind="soft" label={t('notInStockBtn')} onPress={() => answer(request, 'dismiss')} disabled={!!busy} />
             </View>
             <View style={styles.flex}>
-              <Button small kind="danger" label={t('neverSell')} onPress={() => answer(request, 'never')} disabled={!!busy} />
+              <Button small kind="soft" label={t('notNow')} onPress={() => answer(request, 'later')} disabled={!!busy} />
             </View>
           </View>
+          <Button small kind="danger" label={t('neverSell')} onPress={() => answer(request, 'never')} disabled={!!busy} />
         </Card>
       ))}
     </Screen>

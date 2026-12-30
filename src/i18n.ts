@@ -564,6 +564,20 @@ const strings = {
   clearFilter: ['Clear filter', 'फ़िल्टर हटाएँ'],
   nearbyMatches: ['Nearby shops ({n})', 'पास की दुकानें ({n})'],
   viewShopBtn: ['View shop', 'दुकान देखें'],
+  liveAlertTitle: ['Nearby request', 'पास से लाइव अनुरोध'],
+  liveAlertOpen: ['Reply', 'जवाब दें'],
+  notInStockBtn: ['Not in stock', 'स्टॉक में नहीं'],
+  liveSearchTitle: ['No shop lists "{word}" yet', '"{word}" अभी किसी दुकान में नहीं है'],
+  liveSearchSub: ['Broadcast a live alert to open {type} shops nearby.', 'पास की खुली {type} दुकानों को लाइव अनुरोध भेजें।'],
+  askNearbyBtn: ['Notify nearby {type}', 'पास की {type} दुकानों को बताएँ'],
+  radarSearching: ['Scanning {type} shops within {km} km…', '{km} किमी में {type} दुकानें खोज रहे हैं…'],
+  radarWave: ['Wave {w} · {n} shops notified · {t} left', 'लहर {w} · {n} दुकानों को भेजा · {t} बाकी'],
+  radarCancel: ['Stop search', 'खोज रोकें'],
+  radarExpand: ['Search wider', 'और दूर खोजें'],
+  radarCancelled: ['Live search stopped.', 'लाइव खोज रोक दी गई।'],
+  radarExpired: ['No replies in time. Try searching wider.', 'समय पूरा हुआ। फिर से खोजें।'],
+  radarFulfilled: ['Shops replied! Pick an offer below.', 'दुकानों ने जवाब दिया! नीचे चुनें।'],
+  chooseOfferBtn: ['Choose shop', 'यह दुकान चुनें'],
 } as const;
 
 export type TKey = keyof typeof strings;

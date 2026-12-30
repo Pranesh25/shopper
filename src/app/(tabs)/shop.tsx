@@ -12,7 +12,7 @@ import { toNumber } from '../../logic';
 import { PhotoSource, pickAndUploadPhoto } from '../../media';
 import { UploadSourceModal } from '../../photo-picker';
 import { Shop, useShop } from '../../store';
-import { SetupMode, ShopType, templates } from '../../templates';
+import { docNumberPatch, readDocNumber, SetupMode, ShopType, templates } from '../../templates';
 import { Button, Card, Chips, colors, Failure, Field, Heading, LanguageSwitch, Muted, Screen, styles } from '../../ui';
 import { useNow } from '../../use-now';
 
@@ -278,19 +278,8 @@ export default function MyShop() {
           const reqs = requiredDocsFor(shop.type);
           const missing = missingRequiredDocs(shop.type, shop);
           const isVerified = canSellOnline(shop);
-          const docValue = (key: DocKey) =>
-            key === 'gst' ? (shop.gstNumber ?? '') :
-            key === 'pan' ? (shop.panNumber ?? '') :
-            key === 'fssai' ? (shop.fssaiNumber ?? '') :
-            key === 'drugLicense' ? (shop.drugLicenseNumber ?? '') :
-            key === 'shopLicense' ? (shop.shopLicenseNumber ?? '') : '';
-          const setDocValue = (key: DocKey, val: string) => {
-            if (key === 'gst') share({ gstNumber: val });
-            else if (key === 'pan') share({ panNumber: val });
-            else if (key === 'fssai') share({ fssaiNumber: val });
-            else if (key === 'drugLicense') share({ drugLicenseNumber: val });
-            else if (key === 'shopLicense') share({ shopLicenseNumber: val });
-          };
+          const docValue = (key: DocKey) => readDocNumber(key, shop);
+          const setDocValue = (key: DocKey, val: string) => share(docNumberPatch(key, val));
           const uploadDocFile = (key: DocKey) => setUploadTarget({ kind: 'doc', key });
           const daysLeft = verificationDaysLeft(shop.verificationSubmittedAt, now);
           const presetTax = customTaxMode ? 'custom' : String(shop.taxPercent ?? 0);
@@ -319,7 +308,10 @@ export default function MyShop() {
                     <View style={own.docHead}>
                       <View style={styles.flex}>
                         <Text style={styles.title}>{lang === 'hi' ? doc.hi : doc.label}</Text>
-                        <Muted>{doc.hint}</Muted>
+                        <Muted>
+                          {doc.hint}
+                          {doc.showOnStore ? (lang === 'hi' ? ' · स्टोर पर दिखेगा' : ' · Shown on store') : ''}
+                        </Muted>
                       </View>
                       <Text style={[own.docTag, doc.required ? own.docReq : own.docOpt]}>
                         {t(doc.required ? 'requiredTag' : 'optionalTag')}

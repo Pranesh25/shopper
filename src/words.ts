@@ -19,7 +19,15 @@ const known: [ShopType, string[]][] = [
   ['kirana', ['egg', 'anda', 'अंडा']],
   ['kirana', ['bread', 'ब्रेड']],
   ['kirana', ['soap', 'sabun', 'साबुन']],
-  ['pharmacy', ['medicine', 'medicines', 'medics', 'medic', 'medical', 'pharmacy', 'chemist', 'tablet', 'tablets', 'dawa', 'dawai', 'दवा', 'दवाई', 'मेडिकल', 'फार्मेसी']],
+  ['pharmacy', [
+    'medicine', 'medicines', 'medics', 'medic', 'medical', 'pharmacy', 'chemist',
+    'tablet', 'tablets', 'tab', 'capsule', 'capsules', 'syrup', 'drops', 'ointment',
+    'cream', 'gel', 'injection', 'inhaler', 'bandage', 'ors', 'paracetamol', 'dolo',
+    'crocin', 'aspirin', 'ibuprofen', 'azithromycin', 'amoxicillin', 'insulin',
+    'metformin', 'pantoprazole', 'cetirizine', 'antacid', 'vitamin', 'zinc',
+    'thermometer', 'oximeter', 'sanitizer', 'dawa', 'dawai', 'goli',
+    'दवा', 'दवाई', 'गोली', 'मेडिकल', 'फार्मेसी',
+  ]],
   ['hardware', ['nail', 'keel', 'कील']],
   ['hardware', ['paint', 'पेंट']],
   ['hardware', ['pipe', 'पाइप']],
@@ -29,10 +37,23 @@ const known: [ShopType, string[]][] = [
   ['hardware', ['screw', 'पेच']],
   ['hardware', ['hammer', 'हथौड़ा']],
   ['hardware', ['lock', 'ताला']],
+  ['hardware', ['wrench', 'spanner', 'drill', 'switch', 'socket', 'putty', 'primer']],
   ['barber', ['haircut', 'hair cut', 'बाल कटाई']],
   ['barber', ['shave', 'shaving', 'दाढ़ी']],
   ['barber', ['hair colour', 'hair color', 'बाल रंगाई']],
   ['barber', ['massage', 'मालिश']],
+];
+
+// Pattern hints catch specific product names (e.g. "Dolo 650", "Cefixime 200mg", "eye drops").
+const categoryPatterns: [ShopType, RegExp][] = [
+  [
+    'pharmacy',
+    /\b(\d+\s?(mg|mcg|ml|iu)|tab|tabs|tablet|tablets|cap|caps|capsule|syrup|drop|drops|ointment|inhaler|injection|spray|sachet|dolo|crocin|calpol|combiflam|allegra|pan\s?d|pan\s?40|augmentin|electral|vicks|volini|betadine|digene|eno|azithral|cetrizine|paracetamol|amox|cefix|metform|insulin|bandage|gauze|antiseptic|serum)\b/i,
+  ],
+  [
+    'hardware',
+    /\b(pvc|cpvc|upvc|led|mcb|switch|socket|wrench|plier|bolt|nut|washer|hinge|sealant|silicone|thinner|varnish|trowel|sandpaper|faucet|tap)\b/i,
+  ],
 ];
 
 const singular = (word: string) =>
@@ -62,6 +83,12 @@ export function readSearch(text: string): Search | null {
 
   const group = known.find(([, spellings]) => spellings.includes(typed) || spellings.includes(word));
   if (group) return { word: group[1][0], terms: group[1], type: group[0], shopKind: false };
+
+  const byPattern = categoryPatterns.find(([, regex]) => regex.test(typed))?.[0];
+  if (byPattern) {
+    const words = typed.split(' ').filter((part) => part.length >= 2 && !/^\d+$/.test(part));
+    return { word: typed, terms: [...new Set([typed, word, ...words])].slice(0, 10), type: byPattern, shopKind: false };
+  }
 
   const guess = detectShopType(typed);
   return { word, terms: [...new Set([word, typed])], type: guess === 'general' ? undefined : guess, shopKind: false };

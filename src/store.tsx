@@ -60,6 +60,8 @@ export type Shop = {
   panNumber?: string;
   fssaiNumber?: string;
   drugLicenseNumber?: string;
+  pharmacistRegNumber?: string;
+  registrationNumber?: string;
   shopLicenseNumber?: string;
   documents?: Partial<Record<DocKey, string>>;
   /** Optional GST tax % applied to itemized online invoices (0, 5, 12, 18). */

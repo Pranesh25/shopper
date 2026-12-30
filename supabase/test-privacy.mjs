@@ -501,4 +501,65 @@ await check('cancelled Google buyer order hides both phone and email from seller
   assert.equal(seen.buyer_email, '');
 });
 
+// Live dispatch wave expansion, dismiss, cancel, select, and push tokens.
+await check('live dispatch: dismiss hides only one request, not future ones', async () => {
+  await signIn(GOOGLE_SELLER);
+  const [sellerShop] = await rows('select id from shops limit 1');
+  await db.query("update shops set type = 'pharmacy', visible = true, is_open = true, lat = 28.605, lng = 77.2 where id = $1", [sellerShop.id]);
+
+  await signIn(GOOGLE_BUYER);
+  const req1 = (await rows("select ask_shops('dolo 650', '{dolo,paracetamol}', 'pharmacy', 28.6, 77.2) as r"))[0].r;
+  assert.equal(req1.status, 'searching');
+  assert.equal(req1.asked, 1);
+
+  await signIn(GOOGLE_SELLER);
+  assert.ok((await incoming()).some((r) => r.id === req1.id));
+  await answer(req1.id, 'dismiss');
+  assert.ok(!(await incoming()).some((r) => r.id === req1.id));
+
+  await signIn(GOOGLE_BUYER);
+  const req2 = (await rows("select ask_shops('crocin', '{crocin}', 'pharmacy', 28.6, 77.2) as r"))[0].r;
+  await signIn(GOOGLE_SELLER);
+  assert.ok((await incoming()).some((r) => r.id === req2.id), 'dismiss does not mute other words');
+  await refused(db.query('select * from request_notifications'));
+  await refused(db.query('select * from get_wave_push_targets($1)', [req2.id]));
+
+  await signIn(GOOGLE_BUYER);
+  const expanded = (await rows('select expand_request_wave($1) as r', [req2.id]))[0].r;
+  assert.ok(expanded.wave >= 2);
+  const cancelled = (await rows('select cancel_request($1) as r', [req2.id]))[0].r;
+  assert.equal(cancelled.status, 'cancelled');
+
+  await signIn(GOOGLE_SELLER);
+  assert.ok(!(await incoming()).some((r) => r.id === req2.id), 'cancelled request stops reaching shops');
+});
+
+await check('live dispatch: push tokens are private and bound to the signed-in user', async () => {
+  await signIn(GOOGLE_SELLER);
+  await db.query("select register_push_token('ExponentPushToken[SELLER_TEST_1234]', 'android')");
+  await refused(db.query('select * from device_tokens'));
+  await signIn(GOOGLE_BUYER);
+  await refused(db.query('select * from device_tokens'));
+  await db.query("select unregister_push_token('ExponentPushToken[SELLER_TEST_1234]')");
+  await db.exec('reset role');
+  assert.equal((await rows('select * from device_tokens')).length, 1, 'buyer cannot delete seller token');
+  await signIn(GOOGLE_SELLER);
+  await db.query("select unregister_push_token('ExponentPushToken[SELLER_TEST_1234]')");
+  await db.exec('reset role');
+  assert.equal((await rows('select * from device_tokens')).length, 0);
+});
+
+await check('live dispatch: choosing an offer marks request fulfilled', async () => {
+  await signIn(GOOGLE_SELLER);
+  const [sellerShop] = await rows('select id from shops limit 1');
+  await signIn(GOOGLE_BUYER);
+  const req = (await rows("select ask_shops('insulin', '{insulin}', 'pharmacy', 28.6, 77.2) as r"))[0].r;
+  await signIn(GOOGLE_SELLER);
+  await answer(req.id, 'offer', 450);
+  await signIn(GOOGLE_BUYER);
+  const done = (await rows('select select_request_offer($1, $2) as r', [req.id, sellerShop.id]))[0].r;
+  assert.equal(done.status, 'fulfilled');
+  assert.equal(done.selected_shop_id, sellerShop.id);
+});
+
 console.log(`\n${passed} privacy checks passed`);

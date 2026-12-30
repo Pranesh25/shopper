@@ -17,7 +17,7 @@ import { AddButton, CartBar } from './cart';
 import { canSellOnline } from './compliance';
 import { callShop, money, openDirections, openWhatsApp } from './logic';
 import { useStore } from './store';
-import { templates } from './templates';
+import { getStoreDetails, templates } from './templates';
 import { colors, Heading, Muted, styles } from './ui';
 
 /** Instagram/Shopify-style public storefront view shared by /s/[slug] and /view-shop/[id]. */
@@ -35,6 +35,22 @@ export function StorefrontView({ shop }: { shop: ViewedShop }) {
   const duration = shop.type === 'spa' ? '45 min' : shop.type === 'barber' ? '30 min' : '30–60 min';
 
   const featuredItems = useMemo(() => shop.items.filter((i) => i.featured), [shop.items]);
+  const storeDetails = useMemo(
+    () =>
+      getStoreDetails(
+        shop.type,
+        {
+          gstNumber: shop.gstNumber,
+          fssaiNumber: shop.fssaiNumber,
+          drugLicenseNumber: shop.drugLicenseNumber,
+          pharmacistRegNumber: shop.pharmacistRegNumber,
+          registrationNumber: shop.registrationNumber,
+          shopLicenseNumber: shop.shopLicenseNumber,
+        },
+        lang,
+      ),
+    [shop.type, shop.gstNumber, shop.fssaiNumber, shop.drugLicenseNumber, shop.pharmacistRegNumber, shop.registrationNumber, shop.shopLicenseNumber, lang],
+  );
   const categories = useMemo(() => {
     const unique = new Set<string>();
     for (const item of shop.items) {
@@ -196,6 +212,18 @@ export function StorefrontView({ shop }: { shop: ViewedShop }) {
               <View style={own.visitBanner}>
                 <Ionicons name="information-circle-outline" size={17} color="#b45309" />
                 <Text style={own.visitBannerText}>{t('visitShopBanner')}</Text>
+              </View>
+            )}
+
+            {storeDetails.length > 0 && (
+              <View style={own.credentialsBox}>
+                {storeDetails.map((detail) => (
+                  <View key={detail.key} style={own.credentialRow}>
+                    <Ionicons name="document-text-outline" size={14} color={accent} />
+                    <Text style={own.credentialLabel}>{`${detail.label}:`}</Text>
+                    <Text style={own.credentialValue} selectable>{detail.value}</Text>
+                  </View>
+                ))}
               </View>
             )}
 
@@ -455,6 +483,18 @@ const own = StyleSheet.create({
     paddingVertical: 9,
   },
   visitBannerText: { flex: 1, fontSize: 12, fontWeight: '700', color: '#92400e', lineHeight: 17 },
+  credentialsBox: {
+    backgroundColor: colors.bg,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 5,
+  },
+  credentialRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  credentialLabel: { fontSize: 12, fontWeight: '700', color: colors.muted },
+  credentialValue: { fontSize: 12, fontWeight: '800', color: colors.text, letterSpacing: 0.3 },
   communityCard: {
     flexDirection: 'row',
     alignItems: 'center',

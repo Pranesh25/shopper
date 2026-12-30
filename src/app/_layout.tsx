@@ -1,11 +1,15 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { View } from 'react-native';
 
 import { IncomingProvider } from '../incoming';
 import { SplashScreen } from '../splash';
 import { StoreProvider, useStore } from '../store';
 import { colors } from '../ui';
+
+const SPLASH_KEY = 'shopper-splash-seen';
+let splashShownThisRun = false;
 
 export default function RootLayout() {
   return (
@@ -23,15 +27,56 @@ function isOAuthReturnOnWeb() {
   return /[?&](code|access_token|error)=/.test(window.location.search + window.location.hash);
 }
 
+function shouldSkipSplash() {
+  if (splashShownThisRun) return true;
+  if (typeof window === 'undefined') return false;
+  if (isOAuthReturnOnWeb()) return true;
+  try {
+    if (window.sessionStorage.getItem(SPLASH_KEY) === '1') return true;
+    const nav = window.performance?.getEntriesByType?.('navigation')?.[0] as PerformanceNavigationTiming | undefined;
+    if (nav?.type === 'reload') return true;
+  } catch {
+    // Storage may be unavailable in restricted browsing contexts.
+  }
+  return false;
+}
+
+function markSplashSeen() {
+  splashShownThisRun = true;
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(SPLASH_KEY, '1');
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 function Screens() {
   const { ready, data, isViewer, t } = useStore();
-  const [splashDone, setSplashDone] = useState(() => isOAuthReturnOnWeb());
+  const [splashDone, setSplashDone] = useState(() => shouldSkipSplash());
 
-  if (!ready || !splashDone) {
+  const showSplash = ready && !splashDone && !data && !isViewer;
+
+  useEffect(() => {
+    if (showSplash) markSplashSeen();
+    else if (ready && (data || isViewer)) markSplashSeen();
+  }, [showSplash, ready, data, isViewer]);
+
+  const finishSplash = useCallback(() => {
+    markSplashSeen();
+    setSplashDone(true);
+  }, []);
+
+  // Wait silently for local hydration instead of flashing the dark splash screen on refreshes.
+  if (!ready) {
+    return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
+  }
+
+  if (showSplash) {
     return (
       <>
         <StatusBar style="light" />
-        <SplashScreen onDone={() => setSplashDone(true)} />
+        <SplashScreen onDone={finishSplash} />
       </>
     );
   }

@@ -22,7 +22,21 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { askShops, findShops, FoundShop, isOpen, Offer, online, OrderStatus, requestOffers } from '../backend';
+import {
+  askShops,
+  cancelRequest,
+  DispatchState,
+  expandRequestWave,
+  findShops,
+  FoundShop,
+  isOpen,
+  Offer,
+  online,
+  OrderStatus,
+  requestOffers,
+  selectRequestOffer,
+  supabase,
+} from '../backend';
 import { discountPercent, safeColor, slugify, softTint } from '../brand';
 import { AddButton, CartBar } from '../cart';
 import { ITEM_CATEGORIES, SERVICE_CATEGORIES, SubCategory } from '../categories';
@@ -82,8 +96,9 @@ export default function Browse() {
   const [at, setAt] = useState<Coords>();
   const [locating, setLocating] = useState(true);
   const [result, setResult] = useState<{ search: Search | null; shops?: FoundShop[]; error?: string }>();
-  const [request, setRequest] = useState<{ search: Search; id?: string; asked?: number; error?: string }>();
+  const [request, setRequest] = useState<{ search: Search; state?: DispatchState; sending?: boolean; error?: string }>();
   const [replies, setReplies] = useState<{ id: string; offers: Offer[] }>();
+  const [dispatchBusy, setDispatchBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [selectedSubCat, setSelectedSubCat] = useState<SubCategory | null>(null);
@@ -197,38 +212,117 @@ export default function Browse() {
   const item = search && !search.shopKind ? search : null;
   const askType = item ? (chosen ?? item.type ?? loaded?.shops?.find((s) => s.matches.length)?.type) : undefined;
 
-  useEffect(() => {
+  const sent = request && request.search === search ? request : undefined;
+  const dispatch = sent?.state;
+  const requestId = dispatch?.id;
+  const isSearchingLive = dispatch?.status === 'searching';
+
+  const startLiveSearch = useCallback(async () => {
     if (!item || !askType || !at || !isViewer) return;
-    let stale = false;
-    askShops(item.word, item.terms, askType, at).then(
-      (sent) => !stale && setRequest({ search: item, ...sent }),
-      (problem) => !stale && setRequest({ search: item, error: reason(problem) }),
-    );
-    return () => {
-      stale = true;
-    };
+    setRequest({ search: item, sending: true });
+    try {
+      const next = await askShops(item.word, item.terms, askType, at);
+      setRequest({ search: item, state: next });
+    } catch (problem) {
+      setRequest({ search: item, error: reason(problem) });
+    }
   }, [item, askType, at, isViewer]);
 
-  const sent = request && request.search === search ? request : undefined;
-  const requestId = sent?.id;
+  const stopLiveSearch = useCallback(async () => {
+    if (!requestId || !item) return;
+    setDispatchBusy(true);
+    try {
+      const next = await cancelRequest(requestId);
+      setRequest({ search: item, state: next });
+    } catch (problem) {
+      console.warn('Could not cancel request', problem);
+    } finally {
+      setDispatchBusy(false);
+    }
+  }, [requestId, item]);
 
+  const widenLiveSearch = useCallback(async () => {
+    if (!requestId || !item) return;
+    setDispatchBusy(true);
+    try {
+      const next = await expandRequestWave(requestId);
+      setRequest({ search: item, state: next });
+    } catch (problem) {
+      console.warn('Could not expand wave', problem);
+    } finally {
+      setDispatchBusy(false);
+    }
+  }, [requestId, item]);
+
+  const chooseOffer = useCallback(
+    async (shopId: string) => {
+      setPicked(shopId);
+      hiddenRef.current = false;
+      setMapHidden(false);
+      setMapMode('expanded');
+      if (requestId && item && isSearchingLive) {
+        try {
+          const next = await selectRequestOffer(requestId, shopId);
+          setRequest({ search: item, state: next });
+        } catch (problem) {
+          console.warn('Could not mark offer selected', problem);
+        }
+      }
+    },
+    [requestId, item, isSearchingLive],
+  );
+
+  // Instant Supabase Realtime Broadcast for offers + 5s polling fallback.
   useFocusEffect(
     useCallback(() => {
       if (!requestId) return;
       let stale = false;
       const check = () =>
         requestOffers(requestId).then(
-          (offers) => !stale && setReplies({ id: requestId, offers }),
+          (nextOffers) => !stale && setReplies({ id: requestId, offers: nextOffers }),
           (problem) => console.warn('Could not check for replies', problem),
         );
       void check();
       const timer = setInterval(check, 5000);
+      const channel = supabase
+        ? supabase
+            .channel(`dispatch-request:${requestId}`)
+            .on('broadcast', { event: 'new_offer' }, () => {
+              void check();
+            })
+            .subscribe()
+        : null;
       return () => {
         stale = true;
         clearInterval(timer);
+        if (channel && supabase) void supabase.removeChannel(channel);
       };
     }, [requestId]),
   );
+
+  // Uber-style auto-expanding wave timer: every 25s step radius wider (1 -> 3 -> 5 -> 10 km).
+  useEffect(() => {
+    if (!requestId || !item || !isSearchingLive || !dispatch || dispatch.wave >= 4) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      expandRequestWave(requestId).then(
+        (next) => !stale && setRequest({ search: item, state: next }),
+        (problem) => console.warn('Auto wave expand failed', problem),
+      );
+    }, 25000);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [requestId, item, isSearchingLive, dispatch]);
+
+  const timeLeftLabel = (() => {
+    if (!dispatch?.expiresAt) return '';
+    const secs = Math.max(0, Math.round((Date.parse(dispatch.expiresAt) - now) / 1000));
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  })();
 
   const offers = replies && replies.id === requestId ? replies.offers : [];
   const shops = loaded?.shops?.filter((shop) => !offers.some((offer) => offer.shopId === shop.id));
@@ -829,13 +923,8 @@ export default function Browse() {
                         <Button
                           small
                           kind={offer.shopId === main ? 'primary' : 'soft'}
-                          label={t('route')}
-                          onPress={() => {
-                            setPicked(offer.shopId);
-                            hiddenRef.current = false;
-                            setMapHidden(false);
-                            setMapMode('expanded');
-                          }}
+                          label={t(offer.shopId === main ? 'chooseOfferBtn' : 'route')}
+                          onPress={() => void chooseOffer(offer.shopId)}
                         />
                       )
                     }
@@ -1118,13 +1207,83 @@ export default function Browse() {
             </View>
           )}
 
-          {isViewer && item && !!at && !askType && loaded && (
-            <Card>
-              <Muted>{t('askWhich')}</Muted>
-              <Chips options={shopTypes.map((value) => ({ value, label: label(value) }))} value={chosen} onChange={setChosen} />
-            </Card>
+          {isViewer && item && !!at && loaded && !dispatch && quickMatches.length === 0 && offers.length === 0 && (
+            <View style={own.radarCard}>
+              <View style={own.radarHead}>
+                <View style={own.radarPulse}>
+                  <Ionicons name="radio-outline" size={20} color="#fff" />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={own.radarTitle}>{t('liveSearchTitle', { word: itemName })}</Text>
+                  <Text style={own.radarSub}>
+                    {askType
+                      ? t('liveSearchSub', { type: label(askType) })
+                      : t('askWhich')}
+                  </Text>
+                </View>
+              </View>
+              {!askType && (
+                <Chips options={shopTypes.map((value) => ({ value, label: label(value) }))} value={chosen} onChange={setChosen} />
+              )}
+              {askType && (
+                <Button
+                  label={sent?.sending ? t('wait') : t('askNearbyBtn', { type: label(askType) })}
+                  onPress={() => void startLiveSearch()}
+                  disabled={!!sent?.sending}
+                />
+              )}
+            </View>
           )}
-          {sent?.asked !== undefined && <Muted>{sent.asked > 0 ? t('asked', { n: sent.asked }) : t('askedNone')}</Muted>}
+
+          {dispatch && (
+            <View style={[own.radarCard, dispatch.status !== 'searching' && own.radarCardIdle]}>
+              <View style={own.radarHead}>
+                <View style={[own.radarPulse, dispatch.status !== 'searching' && own.radarPulseDone]}>
+                  <Ionicons
+                    name={
+                      dispatch.status === 'fulfilled'
+                        ? 'checkmark'
+                        : dispatch.status === 'searching'
+                          ? 'radio'
+                          : 'close'
+                    }
+                    size={20}
+                    color="#fff"
+                  />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={own.radarTitle}>
+                    {dispatch.status === 'searching'
+                      ? t('radarSearching', { type: askType ? label(askType) : '', km: dispatch.radiusKm })
+                      : dispatch.status === 'fulfilled'
+                        ? t('radarFulfilled')
+                        : dispatch.status === 'cancelled'
+                          ? t('radarCancelled')
+                          : t('radarExpired')}
+                  </Text>
+                  <Text style={own.radarSub}>
+                    {dispatch.status === 'searching'
+                      ? t('radarWave', { w: dispatch.wave, n: dispatch.asked, t: timeLeftLabel })
+                      : dispatch.asked > 0
+                        ? t('asked', { n: dispatch.asked })
+                        : t('askedNone')}
+                  </Text>
+                </View>
+              </View>
+              {dispatch.status === 'searching' && (
+                <View style={styles.row}>
+                  {dispatch.wave < 4 && (
+                    <View style={styles.flex}>
+                      <Button small kind="soft" label={t('radarExpand')} onPress={() => void widenLiveSearch()} disabled={dispatchBusy} />
+                    </View>
+                  )}
+                  <View style={styles.flex}>
+                    <Button small kind="danger" label={t('radarCancel')} onPress={() => void stopLiveSearch()} disabled={dispatchBusy} />
+                  </View>
+                </View>
+              )}
+            </View>
+          )}
           {!!sent?.error && <Failure>{`${t('errAsk')} (${sent.error})`}</Failure>}
 
           {(!isGuest || (isViewer && orders.length > 0)) && (
@@ -1685,6 +1844,29 @@ const own = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  radarCard: {
+    backgroundColor: OBSIDIAN,
+    borderRadius: 18,
+    padding: 15,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: '#22c55e',
+  },
+  radarCardIdle: {
+    borderColor: '#374151',
+  },
+  radarHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  radarPulse: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: BLINKIT_GREEN,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radarPulseDone: { backgroundColor: '#4b5563' },
+  radarTitle: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  radarSub: { color: '#d1d5db', fontSize: 12, fontWeight: '600', marginTop: 2 },
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   gridCard: {
