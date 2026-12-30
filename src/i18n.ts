@@ -559,6 +559,11 @@ const strings = {
   addLogoPhoto: ['Add photo', 'फ़ोटो जोड़ें'],
   changeLogoPhoto: ['Change photo', 'फ़ोटो बदलें'],
   closedPrefix: ['Closed', 'बंद'],
+  allCategories: ['All categories', 'सभी कैटेगरी'],
+  shopCategoryTag: ['Shop category', 'दुकान कैटेगरी'],
+  clearFilter: ['Clear filter', 'फ़िल्टर हटाएँ'],
+  nearbyMatches: ['Nearby shops ({n})', 'पास की दुकानें ({n})'],
+  viewShopBtn: ['View shop', 'दुकान देखें'],
 } as const;
 
 export type TKey = keyof typeof strings;

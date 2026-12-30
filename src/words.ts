@@ -19,6 +19,7 @@ const known: [ShopType, string[]][] = [
   ['kirana', ['egg', 'anda', 'अंडा']],
   ['kirana', ['bread', 'ब्रेड']],
   ['kirana', ['soap', 'sabun', 'साबुन']],
+  ['pharmacy', ['medicine', 'medicines', 'medics', 'medic', 'medical', 'pharmacy', 'chemist', 'tablet', 'tablets', 'dawa', 'dawai', 'दवा', 'दवाई', 'मेडिकल', 'फार्मेसी']],
   ['hardware', ['nail', 'keel', 'कील']],
   ['hardware', ['paint', 'पेंट']],
   ['hardware', ['pipe', 'पाइप']],
@@ -52,12 +53,15 @@ export function readSearch(text: string): Search | null {
   const typed = text.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 40);
   if (typed.length < 2) return null;
   const word = singular(typed);
-  const group = known.find(([, spellings]) => spellings.includes(typed) || spellings.includes(word));
-  if (group) return { word: group[1][0], terms: group[1], type: group[0], shopKind: false };
 
   const bare = typed.replace(/ (shop|store|दुकान)$/, '');
-  const kind = shopTypes.find((type) => templates[type].keywords.includes(bare));
-  if (kind) return { word, terms: [], type: kind, shopKind: true };
+  const kind = shopTypes.find((type) =>
+    templates[type].keywords.includes(bare) || templates[type].keywords.includes(word),
+  );
+  if (kind) return { word, terms: templates[kind].keywords, type: kind, shopKind: true };
+
+  const group = known.find(([, spellings]) => spellings.includes(typed) || spellings.includes(word));
+  if (group) return { word: group[1][0], terms: group[1], type: group[0], shopKind: false };
 
   const guess = detectShopType(typed);
   return { word, terms: [...new Set([word, typed])], type: guess === 'general' ? undefined : guess, shopKind: false };

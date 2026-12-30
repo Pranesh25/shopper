@@ -25,6 +25,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { askShops, findShops, FoundShop, isOpen, Offer, online, OrderStatus, requestOffers } from '../backend';
 import { discountPercent, safeColor, slugify, softTint } from '../brand';
 import { AddButton, CartBar } from '../cart';
+import { ITEM_CATEGORIES, SERVICE_CATEGORIES, SubCategory } from '../categories';
 import { canSellOnline } from '../compliance';
 import { Coords, currentPosition } from '../location';
 import { money } from '../logic';
@@ -85,6 +86,9 @@ export default function Browse() {
   const [replies, setReplies] = useState<{ id: string; offers: Offer[] }>();
   const [attempt, setAttempt] = useState(0);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
+  const [selectedSubCat, setSelectedSubCat] = useState<SubCategory | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [catFilterQuery, setCatFilterQuery] = useState('');
   const [mapMode, setMapMode] = useState<'compact' | 'split' | 'expanded'>('split');
   const [mapHidden, setMapHidden] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -153,12 +157,13 @@ export default function Browse() {
     Keyboard.dismiss();
     setChosen(undefined);
     setPicked(undefined);
-    setSearch(readSearch(text));
+    const parsed = readSearch(text);
+    setSearch(parsed);
     setAttempt((n) => n + 1);
-    if (text.trim()) {
-      hiddenRef.current = true;
-      setMapHidden(true);
-    }
+    // Uber-style: keep the map OPEN on search so buyers see all nearby matching shops on the map + list below.
+    hiddenRef.current = false;
+    setMapHidden(false);
+    setMapMode(parsed ? 'expanded' : 'split');
   };
 
   useFocusEffect(
@@ -169,7 +174,8 @@ export default function Browse() {
         setResult({ search, shops: [] });
         return;
       }
-      findShops(search?.terms ?? [], at).then(
+      const queryTerms = search?.shopKind ? [] : (search?.terms ?? []);
+      findShops(queryTerms, at).then(
         (shops) => {
           if (stale) return;
           setResult({ search, shops: filterKind(shops) });
@@ -252,33 +258,126 @@ export default function Browse() {
   const route = (id: string) => (id === main ? ('main' as const) : havingIt.includes(id) ? ('other' as const) : undefined);
   const itemName = search ? search.word.charAt(0).toUpperCase() + search.word.slice(1) : '';
 
+  const allSubCategories = useMemo(() => [...ITEM_CATEGORIES, ...SERVICE_CATEGORIES], []);
+  const filterModalItems = useMemo(() => {
+    const q = catFilterQuery.trim().toLowerCase();
+    const matchesQ = (c: SubCategory) =>
+      !q || c.label[0].toLowerCase().includes(q) || c.label[1].toLowerCase().includes(q) || c.id.toLowerCase().includes(q);
+    return {
+      items: ITEM_CATEGORIES.filter(matchesQ),
+      services: SERVICE_CATEGORIES.filter(matchesQ),
+    };
+  }, [catFilterQuery]);
+
+  const applySubCategory = (cat: SubCategory | null) => {
+    setSelectedSubCat(cat);
+    setQuickFilter('all');
+    setFilterOpen(false);
+    setCatFilterQuery('');
+    setPicked(undefined);
+    if (cat) {
+      setText(cat.label[lang === 'hi' ? 1 : 0]);
+      setSearch({
+        word: cat.label[0].toLowerCase(),
+        terms: templates[cat.type].keywords,
+        type: cat.type,
+        shopKind: true,
+      });
+      hiddenRef.current = false;
+      setMapHidden(false);
+      setMapMode('expanded');
+    } else {
+      setText('');
+      setSearch(null);
+      hiddenRef.current = false;
+      setMapHidden(false);
+      setMapMode('split');
+    }
+    setAttempt((n) => n + 1);
+  };
+
   const visibleShops = shops
     ?.map((shop) => {
-      if (quickFilter === 'fruits' && shop.type !== 'fruits') return { shop, score: -1 };
-      if (quickFilter === 'kirana' && shop.type !== 'kirana') return { shop, score: -1 };
-      if (quickFilter === 'dairy' && shop.type !== 'dairy') return { shop, score: -1 };
-      if (quickFilter === 'barber' && shop.type !== 'barber' && shop.type !== 'spa') return { shop, score: -1 };
-      if (quickFilter === 'repair' && shop.type !== 'repair') return { shop, score: -1 };
-      if (quickFilter === 'pharmacy' && shop.type !== 'pharmacy') return { shop, score: -1 };
+      if (selectedSubCat) {
+        const sellsMatch =
+          shop.sells.toLowerCase().includes(selectedSubCat.label[0].toLowerCase()) ||
+          shop.sells.toLowerCase().includes(selectedSubCat.label[1].toLowerCase()) ||
+          shop.sells.toLowerCase().includes(selectedSubCat.id.toLowerCase());
+        if (!sellsMatch && shop.type !== selectedSubCat.type) return { shop, score: -1 };
+      } else {
+        if (quickFilter === 'fruits' && shop.type !== 'fruits') return { shop, score: -1 };
+        if (quickFilter === 'kirana' && shop.type !== 'kirana') return { shop, score: -1 };
+        if (quickFilter === 'dairy' && shop.type !== 'dairy') return { shop, score: -1 };
+        if (quickFilter === 'barber' && shop.type !== 'barber' && shop.type !== 'spa') return { shop, score: -1 };
+        if (quickFilter === 'repair' && shop.type !== 'repair') return { shop, score: -1 };
+        if (quickFilter === 'pharmacy' && shop.type !== 'pharmacy') return { shop, score: -1 };
+      }
+
+      if (search?.shopKind && shop.type === search.type) {
+        return { shop, score: 0 };
+      }
 
       const q = text.trim().toLowerCase();
       if (!q) return { shop, score: 0 };
       const candidates = [
         shop.name,
         shop.slug ?? '',
+        shop.sells ?? '',
+        label(shop.type),
         ...shop.matches.flatMap((m) => [m.name, m.brand ?? '']),
       ];
       const scores = candidates.map((c) => prefixScore(c, q)).filter((s) => s >= 0);
-      return { shop, score: scores.length ? Math.min(...scores) : -1 };
+      if (scores.length) return { shop, score: Math.min(...scores) };
+      if (shop.matches.length > 0) return { shop, score: 1 };
+      return { shop, score: -1 };
     })
     .filter((entry) => entry.score >= 0)
-    .sort((a, b) => a.score - b.score || a.shop.name.localeCompare(b.shop.name))
+    .sort((a, b) => {
+      // Nearest first (like Uber), then best match score, then name.
+      const da = a.shop.distance ?? Number.POSITIVE_INFINITY;
+      const db = b.shop.distance ?? Number.POSITIVE_INFINITY;
+      if (da !== db) return da - db;
+      return a.score - b.score || a.shop.name.localeCompare(b.shop.name);
+    })
     .map((entry) => entry.shop);
 
-  // Live prefix suggestions for BOTH stores and products in /browse search bar.
+  // Live prefix suggestions: SHOP CATEGORIES FIRST (e.g. typing "m" -> Medical / Pharmacy), then stores & products.
   const searchSuggestions = useMemo(() => {
     const q = text.trim();
     if (!q) return [];
+    const catSuggestions: Suggestion[] = allSubCategories
+      .filter((cat) => {
+        const scoreEn = prefixScore(cat.label[0], q);
+        const scoreHi = prefixScore(cat.label[1], q);
+        const kwMatch = templates[cat.type].keywords.some((kw) => prefixScore(kw, q) >= 0);
+        return scoreEn >= 0 || scoreHi >= 0 || kwMatch;
+      })
+      .slice(0, 4)
+      .map((cat) => ({
+        id: `cat-${cat.id}`,
+        label: cat.label[lang === 'hi' ? 1 : 0],
+        subtitle: t('shopCategoryTag'),
+        icon: cat.icon,
+        onSelect: () => {
+          Keyboard.dismiss();
+          setSelectedSubCat(cat);
+          setQuickFilter('all');
+          setFilterOpen(false);
+          setCatFilterQuery('');
+          setPicked(undefined);
+          setText(cat.label[lang === 'hi' ? 1 : 0]);
+          setSearch({
+            word: cat.label[0].toLowerCase(),
+            terms: templates[cat.type].keywords,
+            type: cat.type,
+            shopKind: true,
+          });
+          setMapHidden(false);
+          setMapMode('expanded');
+          setAttempt((n) => n + 1);
+        },
+      }));
+
     const storeSuggestions: Suggestion[] = (loaded?.shops ?? shops ?? []).map((shop) => ({
       id: `store-${shop.id}`,
       label: shop.name,
@@ -304,16 +403,18 @@ export default function Browse() {
       label: p.name,
       subtitle: `${p.shopName} · ${money(p.price)}`,
       icon: 'pricetag-outline',
-      onSelect: () => {
-        setText(p.name);
-        setSearch(readSearch(p.name));
-        hiddenRef.current = true;
-        setMapHidden(true);
-      },
+        onSelect: () => {
+          Keyboard.dismiss();
+          setText(p.name);
+          setSelectedSubCat(null);
+          setSearch(readSearch(p.name));
+          setMapHidden(false);
+          setMapMode('expanded');
+        },
     }));
-    return rankSuggestions([...storeSuggestions, ...productSuggestions], q, 7);
+    return [...catSuggestions, ...rankSuggestions([...storeSuggestions, ...productSuggestions], q, 5)].slice(0, 8);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, loaded, data]);
+  }, [text, loaded, data, lang, allSubCategories]);
 
   // Blinkit-style 2-column quick-add grid derived from matching products.
   const quickMatches = useMemo(
@@ -368,7 +469,7 @@ export default function Browse() {
             route: route(o.shopId),
           }],
     ),
-    ...(shops ?? []).flatMap((s) =>
+    ...(visibleShops ?? []).flatMap((s) =>
       s.lat === null || s.lng === null
         ? []
         : [{
@@ -378,7 +479,10 @@ export default function Browse() {
             title: s.name,
             subtitle: s.matches[0] ? money(s.matches[0].price) : label(s.type),
             color: safeColor(s.brandColor),
-            badge: s.matches[0] ? money(s.matches[0].price) : (distanceBadge(s.distance) || s.name.split(' ')[0]),
+            badge: s.matches[0]
+              ? [distanceBadge(s.distance), money(s.matches[0].price)].filter(Boolean).join(' · ')
+              : (distanceBadge(s.distance) || s.name.split(' ')[0]),
+            highlight: s.id === picked,
             route: route(s.id),
           }],
     ),
@@ -537,45 +641,77 @@ export default function Browse() {
           <View style={own.grabHandle} />
         </Pressable>
 
-        {/* Sticky Search Bar inside Sheet */}
+        {/* Sticky Search Bar + Category Filter Button inside Sheet */}
         <View style={own.searchWrap}>
-          <View style={own.searchBar}>
-            <Ionicons name="search" size={19} color={OBSIDIAN} />
-            <TextInput
-              accessibilityLabel={t('searchHint')}
-              placeholder={t('searchHint')}
-              placeholderTextColor="#6b7280"
-              style={own.input}
-              value={text}
-              onFocus={() => {
-                hiddenRef.current = true;
-                setMapHidden(true);
-              }}
-              onChangeText={(value) => {
-                setText(value);
-                if (!value) setSearch(null);
-              }}
-              onSubmitEditing={submit}
-              returnKeyType="search"
-              autoCorrect={false}
-            />
-            {!!text && (
+          <View style={own.searchRow}>
+            <View style={own.searchBar}>
+              <Ionicons name="search" size={19} color={OBSIDIAN} />
+              <TextInput
+                accessibilityLabel={t('searchHint')}
+                placeholder={t('searchHint')}
+                placeholderTextColor="#6b7280"
+                style={own.input}
+                value={text}
+                onChangeText={(value) => {
+                  setText(value);
+                  if (!value) {
+                    setSearch(null);
+                    setSelectedSubCat(null);
+                  }
+                }}
+                onSubmitEditing={submit}
+                returnKeyType="search"
+                autoCorrect={false}
+              />
+              {!!text && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('clear')}
+                  hitSlop={10}
+                  onPress={() => {
+                    setText('');
+                    setSearch(null);
+                    setSelectedSubCat(null);
+                    setPicked(undefined);
+                    hiddenRef.current = false;
+                    setMapHidden(false);
+                    setMapMode('split');
+                  }}
+                >
+                  <Ionicons name="close-circle" size={20} color="#6b7280" />
+                </Pressable>
+              )}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('allCategories')}
+              onPress={() => setFilterOpen(true)}
+              style={({ pressed }) => [
+                own.filterBtn,
+                (selectedSubCat || quickFilter !== 'all') && own.filterBtnActive,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons
+                name="options-outline"
+                size={20}
+                color={selectedSubCat || quickFilter !== 'all' ? '#fff' : OBSIDIAN}
+              />
+            </Pressable>
+          </View>
+          {selectedSubCat && (
+            <View style={own.activeFilterRow}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={t('clear')}
-                hitSlop={10}
-                onPress={() => {
-                  setText('');
-                  setSearch(null);
-                  hiddenRef.current = false;
-                  setMapHidden(false);
-                  setMapMode('split');
-                }}
+                onPress={() => applySubCategory(null)}
+                style={own.activeFilterChip}
               >
-                <Ionicons name="close-circle" size={20} color="#6b7280" />
+                <Ionicons name={selectedSubCat.icon} size={13} color={BLINKIT_GREEN} />
+                <Text style={own.activeFilterText}>{selectedSubCat.label[lang === 'hi' ? 1 : 0]}</Text>
+                <Ionicons name="close" size={14} color={BLINKIT_GREEN} />
               </Pressable>
-            )}
-          </View>
+            </View>
+          )}
           {searchSuggestions.length > 0 && (
             <View style={own.suggestDropdown}>
               <SearchSuggestions items={searchSuggestions} query={text} />
@@ -600,9 +736,11 @@ export default function Browse() {
                 accessibilityRole="button"
                 onPress={() => {
                   setText(term);
+                  setSelectedSubCat(null);
                   setSearch(readSearch(term));
-                  hiddenRef.current = true;
-                  setMapHidden(true);
+                  hiddenRef.current = false;
+                  setMapHidden(false);
+                  setMapMode('expanded');
                 }}
                 style={({ pressed }) => [own.suggestPill, pressed && styles.pressed]}
               >
@@ -1005,6 +1143,111 @@ export default function Browse() {
       <CartBar aboveNav />
       <ViewerNav />
 
+      {/* All Categories Filter Modal */}
+      <Modal
+        visible={filterOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setFilterOpen(false)}
+      >
+        <View style={own.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setFilterOpen(false)} />
+          <View style={own.modalSheet}>
+            <View style={own.modalHead}>
+              <Text style={own.modalTitle}>{t('allCategories')}</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setFilterOpen(false)}
+                style={own.modalClose}
+              >
+                <Ionicons name="close" size={20} color={OBSIDIAN} />
+              </Pressable>
+            </View>
+            <View style={own.modalBody}>
+              <View style={own.searchBar}>
+                <Ionicons name="search" size={17} color="#6b7280" />
+                <TextInput
+                  value={catFilterQuery}
+                  onChangeText={setCatFilterQuery}
+                  placeholder={t('searchCategoryHint')}
+                  placeholderTextColor="#6b7280"
+                  style={own.input}
+                />
+                {!!catFilterQuery && (
+                  <Pressable onPress={() => setCatFilterQuery('')} hitSlop={8}>
+                    <Ionicons name="close-circle" size={18} color="#6b7280" />
+                  </Pressable>
+                )}
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => applySubCategory(null)}
+                style={[
+                  own.pickerRow,
+                  !selectedSubCat && quickFilter === 'all' && own.pickerRowActive,
+                ]}
+              >
+                <View style={own.pickerIcon}>
+                  <Ionicons name="grid-outline" size={18} color={OBSIDIAN} />
+                </View>
+                <Text style={[styles.title, styles.flex]}>{t('clearFilter')} / {lang === 'hi' ? 'सभी' : 'All'}</Text>
+                {!selectedSubCat && quickFilter === 'all' && (
+                  <Ionicons name="checkmark-circle" size={20} color={BLINKIT_GREEN} />
+                )}
+              </Pressable>
+            </View>
+            <ScrollView style={own.modalScroll} contentContainerStyle={{ gap: 10, paddingBottom: 16 }}>
+              {filterModalItems.items.length > 0 && (
+                <>
+                  <Text style={own.modalSectionTitle}>{t('sellItems')}</Text>
+                  <View style={own.catFilterGrid}>
+                    {filterModalItems.items.map((cat) => {
+                      const active = selectedSubCat?.id === cat.id;
+                      return (
+                        <Pressable
+                          key={cat.id}
+                          accessibilityRole="button"
+                          onPress={() => applySubCategory(cat)}
+                          style={[own.catFilterTile, active && own.catFilterTileActive]}
+                        >
+                          <Ionicons name={cat.icon} size={17} color={active ? '#fff' : OBSIDIAN} />
+                          <Text style={[own.catFilterText, active && own.catFilterTextActive]} numberOfLines={2}>
+                            {cat.label[lang === 'hi' ? 1 : 0]}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+              {filterModalItems.services.length > 0 && (
+                <>
+                  <Text style={own.modalSectionTitle}>{t('offerServices')}</Text>
+                  <View style={own.catFilterGrid}>
+                    {filterModalItems.services.map((cat) => {
+                      const active = selectedSubCat?.id === cat.id;
+                      return (
+                        <Pressable
+                          key={cat.id}
+                          accessibilityRole="button"
+                          onPress={() => applySubCategory(cat)}
+                          style={[own.catFilterTile, active && own.catFilterTileActive]}
+                        >
+                          <Ionicons name={cat.icon} size={17} color={active ? '#fff' : OBSIDIAN} />
+                          <Text style={[own.catFilterText, active && own.catFilterTextActive]} numberOfLines={2}>
+                            {cat.label[lang === 'hi' ? 1 : 0]}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       {/* Location & Nearby Shops Picker Modal */}
       <Modal
         visible={pickerOpen}
@@ -1280,7 +1523,16 @@ const own = StyleSheet.create({
   grabWrap: { alignItems: 'center', paddingTop: 10, paddingBottom: 6, backgroundColor: '#fff' },
   grabHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: '#cbd5e1' },
   searchWrap: { backgroundColor: '#fff', paddingHorizontal: 14, paddingBottom: 12, borderBottomWidth: 1, borderColor: '#e5e7eb' },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
+  },
   searchBar: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
@@ -1289,10 +1541,56 @@ const own = StyleSheet.create({
     paddingHorizontal: 13,
     borderWidth: 1,
     borderColor: '#e5e7eb',
+  },
+  filterBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: '#f3f4f6',
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterBtnActive: {
+    backgroundColor: OBSIDIAN,
+    borderColor: OBSIDIAN,
+  },
+  activeFilterRow: {
     width: '100%',
     maxWidth: 560,
     alignSelf: 'center',
+    flexDirection: 'row',
+    marginTop: 8,
   },
+  activeFilterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  activeFilterText: { fontSize: 12, fontWeight: '800', color: BLINKIT_GREEN },
+  catFilterGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  catFilterTile: {
+    width: '48.5%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    backgroundColor: '#f8fafc',
+  },
+  catFilterTileActive: { backgroundColor: OBSIDIAN, borderColor: OBSIDIAN },
+  catFilterText: { flex: 1, fontSize: 13, fontWeight: '700', color: OBSIDIAN },
+  catFilterTextActive: { color: '#fff' },
   input: { flex: 1, paddingVertical: 11, fontSize: 15, fontWeight: '500', color: OBSIDIAN },
   suggestDropdown: { width: '100%', maxWidth: 560, alignSelf: 'center', marginTop: 8 },
   sheetBody: { padding: 14, gap: 14, width: '100%', maxWidth: 588, alignSelf: 'center' },
