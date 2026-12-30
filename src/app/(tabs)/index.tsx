@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { isOpen as isOrderOpen, online } from '../../backend';
 import { safeColor, shareStorefront, slugify } from '../../brand';
 import { useIncoming } from '../../incoming';
-import { balance, dayKey, money, notSeenLately, openWhatsApp, round, toNumber, withSampleCustomers } from '../../logic';
+import { balance, dayKey, money, notSeenLately, openWhatsApp, round, toNumber } from '../../logic';
 import { Shop, useShop } from '../../store';
 import { templates } from '../../templates';
 import { Button, Card, colors, Failure, Field, Heading, Muted, Row, Screen, styles } from '../../ui';
@@ -17,7 +17,7 @@ const GREEN = '#0c831f';
 const ETA_PRESETS = ['15 min', '25 min', '40 min'];
 
 export default function Home() {
-  const { t, lang, data, hasShop, update } = useShop();
+  const { t, data, hasShop, update } = useShop();
   const now = useNow();
   const { requests, orders } = useIncoming();
   const [toast, setToast] = useState('');
@@ -348,16 +348,6 @@ export default function Home() {
       )}
 
       <Button kind="soft" label={t('addCustomer')} onPress={() => router.push('/customer-form')} />
-
-      {data.customers.length === 0 && (
-        <Button
-          kind="soft"
-          label={t('sample')}
-          onPress={() =>
-            update((d) => withSampleCustomers(d, lang === 'hi' ? ['रमेश', 'सुनीता', 'इमरान'] : ['Ramesh', 'Sunita', 'Imran']))
-          }
-        />
-      )}
 
       {debtors.length > 0 && <Heading>{t('toCollect')}</Heading>}
       {debtors.map(({ customer, due }) => (

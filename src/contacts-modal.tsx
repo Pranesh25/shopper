@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { DeviceContact, normalizePhone, readDeviceContacts, WEB_PREVIEW_CONTACTS } from './contacts';
+import { DeviceContact, normalizePhone, readDeviceContacts } from './contacts';
 import { callShop, openSms, openWhatsApp, shortDateTime } from './logic';
 import { prefixScore } from './search';
 import { Customer, useShop } from './store';
@@ -39,7 +39,6 @@ export function ContactsModal({
   const [query, setQuery] = useState('');
   const [contacts, setContacts] = useState<DeviceContact[]>([]);
   const [loadState, setLoadState] = useState<'idle' | 'loading' | 'granted' | 'denied' | 'unavailable' | 'error'>('idle');
-  const [usingPreview, setUsingPreview] = useState(false);
   const [manualPhone, setManualPhone] = useState('');
   const [manualName, setManualName] = useState('');
   const [manualError, setManualError] = useState('');
@@ -56,16 +55,9 @@ export function ContactsModal({
 
   const loadFromDevice = async () => {
     setLoadState('loading');
-    setUsingPreview(false);
     const result = await readDeviceContacts();
     setLoadState(result.status);
     setContacts(result.contacts);
-  };
-
-  const loadPreview = () => {
-    setUsingPreview(true);
-    setLoadState('granted');
-    setContacts(WEB_PREVIEW_CONTACTS);
   };
 
   const existingSet = new Set(existingPhones.map((p) => normalizePhone(p)).filter(Boolean));
@@ -161,7 +153,6 @@ export function ContactsModal({
                       </Pressable>
                     )}
                   </View>
-                  {usingPreview && <Text style={own.previewTag}>{t('webPreviewNote')}</Text>}
                   <ScrollView style={own.list} contentContainerStyle={own.listContent} keyboardShouldPersistTaps="handled">
                     {filteredContacts.length === 0 ? (
                       <Muted>{t('noContactsFound')}</Muted>
@@ -211,8 +202,8 @@ export function ContactsModal({
                     {Platform.OS === 'web' ? t('contactsWebNote') : t('readContactsSub')}
                   </Text>
                   {Platform.OS === 'web' ? (
-                    <Pressable accessibilityRole="button" onPress={loadPreview} style={own.primaryBtn}>
-                      <Text style={own.primaryBtnText}>{t('loadPreviewContacts')}</Text>
+                    <Pressable accessibilityRole="button" onPress={() => setTab('recent')} style={own.primaryBtn}>
+                      <Text style={own.primaryBtnText}>{t('quickAddPhoneTitle')}</Text>
                     </Pressable>
                   ) : (
                     <Pressable accessibilityRole="button" onPress={loadFromDevice} style={own.primaryBtn}>
@@ -243,8 +234,8 @@ export function ContactsModal({
                     {loadState === 'denied' ? t('contactsDeniedSub') : t('readContactsSub')}
                   </Text>
                   {loadState === 'unavailable' ? (
-                    <Pressable accessibilityRole="button" onPress={loadPreview} style={own.primaryBtn}>
-                      <Text style={own.primaryBtnText}>{t('loadPreviewContacts')}</Text>
+                    <Pressable accessibilityRole="button" onPress={() => setTab('recent')} style={own.primaryBtn}>
+                      <Text style={own.primaryBtnText}>{t('quickAddPhoneTitle')}</Text>
                     </Pressable>
                   ) : (
                     <Pressable accessibilityRole="button" onPress={loadFromDevice} style={own.primaryBtn}>

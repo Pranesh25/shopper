@@ -7,7 +7,6 @@ import { online } from '../../backend';
 import { isValidSlug, openPostrama, safeColor, shareStorefront, slugify } from '../../brand';
 import { ColorPicker } from '../../color-picker';
 import { canSellOnline, DocKey, missingRequiredDocs, requiredDocsFor, verificationDaysLeft } from '../../compliance';
-import { isDemoSlugTaken } from '../../demo-shops';
 import { currentPosition } from '../../location';
 import { toNumber } from '../../logic';
 import { PhotoSource, pickAndUploadPhoto } from '../../media';
@@ -118,10 +117,6 @@ export default function MyShop() {
     if (normalizedSlug && !isValidSlug(normalizedSlug)) {
       setIsErr(true);
       return setMessage(t('errSlug'));
-    }
-    if (normalizedSlug && normalizedSlug !== shop.slug && isDemoSlugTaken(normalizedSlug)) {
-      setIsErr(true);
-      return setMessage(t('idTaken'));
     }
     const fee = deliveryFee.trim() === '' ? 0 : toNumber(deliveryFee);
     const min = deliveryMin.trim() === '' ? 0 : toNumber(deliveryMin);
@@ -391,15 +386,6 @@ export default function MyShop() {
                   label={t('submitForVerification')}
                   disabled={missing.length > 0}
                   onPress={() => share({ verificationStatus: 'pending', verificationSubmittedAt: now })}
-                />
-              )}
-
-              {!online && (
-                <Button
-                  small
-                  kind="soft"
-                  label={t(isVerified ? 'mockRevertBtn' : 'mockApproveBtn')}
-                  onPress={() => share({ verificationStatus: isVerified ? 'unverified' : 'verified' })}
                 />
               )}
             </View>

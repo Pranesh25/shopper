@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator } from 'react-native';
 
 import { online, viewShopBySlug, ViewedShop } from '../../backend';
-import { demoViewShopBySlug, isDemoShopId, localShopToViewed } from '../../demo-shops';
+import { localShopToViewed } from '../../shop-preview';
 import { StorefrontView } from '../../storefront';
 import { useStore } from '../../store';
 import { Button, Card, colors, Failure, Muted, Screen } from '../../ui';
@@ -14,25 +14,24 @@ export default function PublicStorefront() {
   const { t, data } = useStore();
   const key = (slug ?? '').toLowerCase().trim();
   const localMatch =
-    data?.shop && ((data.shop.slug ?? '').toLowerCase() === key || (!data.shop.slug && key))
+    data?.shop && (data.shop.slug ?? '').toLowerCase() === key
       ? localShopToViewed({ ...data, shop: data.shop })
       : undefined;
-  const demo = isDemoShopId(key) ? demoViewShopBySlug(key) : localMatch;
   const [fetched, setFetched] = useState<{ shop?: ViewedShop | null; error?: string }>();
 
   useEffect(() => {
-    if (demo || !online) return;
+    if (localMatch || !online) return;
     let stale = false;
     viewShopBySlug(key).then(
       (shop) => !stale && setFetched({ shop }),
-      () => !stale && setFetched({ shop: demoViewShopBySlug(key) }),
+      (problem) => !stale && setFetched({ error: String((problem as { message?: string })?.message ?? problem) }),
     );
     return () => {
       stale = true;
     };
-  }, [key, demo]);
+  }, [key, localMatch]);
 
-  const result = demo ? { shop: demo } : !online ? { shop: null } : fetched;
+  const result = localMatch ? { shop: localMatch } : !online ? { shop: null } : fetched;
 
   if (!result) {
     return (

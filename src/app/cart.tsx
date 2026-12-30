@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Fulfillment, online, placeOrder, viewShop, ViewedShop } from '../backend';
 import { AddButton, cartTotal } from '../cart';
-import { demoViewShop, isDemoShopId, localShopToViewed } from '../demo-shops';
+import { localShopToViewed } from '../shop-preview';
 import { callShop, money, openDirections, openWhatsApp, round, shareText, shortDateTime } from '../logic';
 import { useStore } from '../store';
 import { Button, Card, Chips, colors, Failure, Field, Heading, Muted, Row, Screen, styles } from '../ui';
@@ -37,13 +37,12 @@ export default function Cart() {
     let stale = false;
     Promise.all(
       ids.split(',').map(async (id) => {
-        if (isDemoShopId(id)) return [id, demoViewShop(id)] as const;
         if (data?.shop && data.shop.id === id) return [id, localShopToViewed({ ...data, shop: data.shop })] as const;
         if (!online) return [id, null] as const;
         try {
           return [id, await viewShop(id)] as const;
         } catch {
-          return [id, demoViewShop(id)] as const;
+          return [id, null] as const;
         }
       }),
     ).then(
@@ -70,15 +69,19 @@ export default function Cart() {
       setFailed({ id, reason: t('errDeliveryAddress') });
       return;
     }
-    if (!online || isDemoShopId(id)) {
-      clearShop(id);
-      router.replace('/browse');
+    if (!online) {
+      setFailed({ id, reason: t('errOrder') });
       return;
     }
     setSending(id);
     setFailed(undefined);
     try {
-      await placeOrder(id, lines, { fulfillment, deliveryAddress: deliveryAddress.trim(), note: note.trim() });
+      await placeOrder(id, lines, {
+        fulfillment,
+        deliveryAddress: deliveryAddress.trim(),
+        note: note.trim(),
+        buyerPhone: viewerProfile.phone,
+      });
       clearShop(id);
       router.replace('/my-orders');
     } catch (problem) {

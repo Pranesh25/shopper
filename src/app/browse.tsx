@@ -26,7 +26,6 @@ import { askShops, findShops, FoundShop, isOpen, Offer, online, OrderStatus, req
 import { discountPercent, safeColor, slugify, softTint } from '../brand';
 import { AddButton, CartBar } from '../cart';
 import { canSellOnline } from '../compliance';
-import { demoFoundShops, demoSearchProducts, localShopToFound } from '../demo-shops';
 import { Coords, currentPosition } from '../location';
 import { money } from '../logic';
 import { statusText, useMyOrders } from '../orders';
@@ -81,7 +80,7 @@ export default function Browse() {
   const [chosen, setChosen] = useState<ShopType>();
   const [at, setAt] = useState<Coords>();
   const [locating, setLocating] = useState(true);
-  const [result, setResult] = useState<{ search: Search | null; shops?: FoundShop[]; error?: string; preview?: boolean }>();
+  const [result, setResult] = useState<{ search: Search | null; shops?: FoundShop[]; error?: string }>();
   const [request, setRequest] = useState<{ search: Search; id?: string; asked?: number; error?: string }>();
   const [replies, setReplies] = useState<{ id: string; offers: Offer[] }>();
   const [attempt, setAttempt] = useState(0);
@@ -162,46 +161,30 @@ export default function Browse() {
     }
   };
 
-  const localTerms = search?.terms ?? [];
-  const localMatches = (): FoundShop[] => {
-    const base = demoFoundShops(localTerms);
-    if (!data?.shop || data.shop.visible === false) return base;
-    const mine = localShopToFound({ ...data, shop: data.shop }, localTerms);
-    const matchesMine =
-      !localTerms.length ||
-      mine.matches.length > 0 ||
-      localTerms.some((term) => `${mine.name} ${mine.slug ?? ''} ${mine.bio} ${mine.sells}`.toLowerCase().includes(term.toLowerCase()));
-    return matchesMine ? [mine, ...base] : base;
-  };
-
   useFocusEffect(
     useCallback(() => {
       let stale = false;
       const filterKind = (list: FoundShop[]) => (search?.shopKind ? list.filter((s) => s.type === search.type) : list);
       if (!online) {
-        setResult({ search, shops: filterKind(localMatches()), preview: true });
+        setResult({ search, shops: [] });
         return;
       }
       findShops(search?.terms ?? [], at).then(
         (shops) => {
           if (stale) return;
-          if (!shops.length && !search && isGuest) {
-            setResult({ search, shops: demoFoundShops([]), preview: true });
-          } else {
-            setResult({ search, shops: filterKind(shops) });
-          }
+          setResult({ search, shops: filterKind(shops) });
         },
         (problem) => {
           if (stale) return;
-          console.warn('Live shops unavailable, showing preview storefronts', reason(problem));
-          setResult({ search, shops: filterKind(demoFoundShops(search?.terms ?? [])), preview: true });
+          console.warn('Could not load shops', reason(problem));
+          setResult({ search, error: reason(problem) });
         },
       );
       return () => {
         stale = true;
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps -- "attempt" asks for a fresh load
-    }, [search, at, attempt, isGuest, data]),
+    }, [search, at, attempt]),
   );
 
   const loaded = result && result.search === search ? result : undefined;
@@ -306,30 +289,16 @@ export default function Browse() {
         openShop(shop);
       },
     }));
-    const productPool = !online
-      ? [
-          ...(data?.shop
-            ? data.items.map((item) => ({
-                id: `mine-${item.id}`,
-                shopId: data.shop!.id ?? 'local',
-                shopSlug: data.shop!.slug,
-                shopName: data.shop!.name,
-                name: item.name,
-                price: item.price,
-              }))
-            : []),
-          ...demoSearchProducts(),
-        ]
-      : (loaded?.shops ?? []).flatMap((shop) =>
-          shop.matches.map((m) => ({
-            id: `${shop.id}-${m.name}`,
-            shopId: shop.id,
-            shopSlug: shop.slug,
-            shopName: shop.name,
-            name: m.name,
-            price: m.price,
-          })),
-        );
+    const productPool = (loaded?.shops ?? []).flatMap((shop) =>
+      shop.matches.map((m) => ({
+        id: `${shop.id}-${m.name}`,
+        shopId: shop.id,
+        shopSlug: shop.slug,
+        shopName: shop.name,
+        name: m.name,
+        price: m.price,
+      })),
+    );
     const productSuggestions: Suggestion[] = productPool.map((p) => ({
       id: `prod-${p.id}`,
       label: p.name,
@@ -742,16 +711,6 @@ export default function Browse() {
           {!loaded && (
             <View style={own.centerState}>
               <ActivityIndicator color={BLINKIT_GREEN} />
-            </View>
-          )}
-          {loaded?.preview && (
-            <View style={own.previewNotice}>
-              <Ionicons name="sparkles" size={14} color="#1d4ed8" />
-              <Text style={own.previewNoticeText}>
-                {lang === 'hi'
-                  ? 'मॉकअप मोड · लोकल प्रीव्यू'
-                  : 'Mockup mode · Local preview (no database connected)'}
-              </Text>
             </View>
           )}
           {!!loaded?.error && <Failure>{`${t('errLoad')} (${loaded.error})`}</Failure>}

@@ -232,7 +232,9 @@ export default function ViewerProfileScreen() {
         <View style={styles.flex}>
           <Text style={own.heroName}>{viewerProfile.name || t('buyer')}</Text>
           <Text style={own.heroSub}>
-            {viewerProfile.phone ? `+91 ${viewerProfile.phone}` : t('continueAsGuest')}
+            {viewerProfile.phone
+              ? `+91 ${viewerProfile.phone}`
+              : viewerProfile.email || t('continueAsGuest')}
           </Text>
         </View>
       </View>

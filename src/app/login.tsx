@@ -5,6 +5,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { online, testLogin } from '../backend';
+import { CountryCode, DEFAULT_COUNTRY, isValidPhoneNumber, toE164 } from '../country-codes';
+import { PhoneInput } from '../phone-input';
 import { Role, useStore } from '../store';
 import { Button, colors, Failure, Field, LanguageSwitch, Muted, Screen, styles } from '../ui';
 
@@ -47,17 +49,20 @@ function RoleCard({
 
 /** Unified Sign in / Sign up Auth screen. On Sign up, asks Buyer vs Seller after phone entry. */
 export default function Login() {
-  const { t, startLogin, confirmCode, hasLocalShop } = useStore();
+  const { t, startLogin, confirmCode, startGoogleLogin, hasLocalShop } = useStore();
   const [mode, setMode] = useState<AuthMode>('signin');
   const [signInRole, setSignInRole] = useState<Role>('customer');
+  const [pendingProvider, setPendingProvider] = useState<'phone' | 'google'>('phone');
+  const [country, setCountry] = useState<CountryCode>(DEFAULT_COUNTRY);
   const [phone, setPhone] = useState('');
+  const [phoneError, setPhoneError] = useState(false);
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   const [pickRole, setPickRole] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const run = async (task: () => Promise<void>, failure: 'errSend' | 'errCode' | 'errLogin') => {
+  const run = async (task: () => Promise<void>, failure: 'errSend' | 'errCode' | 'errLogin' | 'errGoogle') => {
     setBusy(true);
     setError('');
     try {
@@ -69,8 +74,18 @@ export default function Login() {
     }
   };
 
+  const completeGoogleAuth = async (targetRole: Role) => {
+    const outcome = await startGoogleLogin(targetRole);
+    if (outcome === 'in') {
+      router.replace(targetRole === 'customer' ? '/browse' : '/');
+    }
+  };
+
+  const fullPhone = toE164(country.dial, phone);
+  const displayPhone = `${country.dial} ${phone}`;
+
   const completeAuth = async (targetRole: Role) => {
-    const outcome = await startLogin(phone, targetRole);
+    const outcome = await startLogin(fullPhone, targetRole);
     if (outcome === 'code') {
       setCodeSent(true);
       return;
@@ -78,16 +93,32 @@ export default function Login() {
     router.replace(targetRole === 'customer' ? '/browse' : '/');
   };
 
+  const submitGoogle = () => {
+    setError('');
+    setPhoneError(false);
+    if (mode === 'signup') {
+      setPendingProvider('google');
+      setPickRole(true);
+      return;
+    }
+    void run(() => completeGoogleAuth(signInRole), 'errGoogle');
+  };
+
   const submitPhone = () => {
-    if (!/^\d{10}$/.test(phone)) return setError(t('errPhone'));
+    if (!isValidPhoneNumber(country.dial, phone)) {
+      setPhoneError(true);
+      return setError(t(country.dial === '+91' ? 'errPhone' : 'errPhoneIntl'));
+    }
+    setPhoneError(false);
     setError('');
     if (mode === 'signup') {
       // Prevent duplicate sign-ups: if this phone already has a shop, sign straight in.
-      if (!online && hasLocalShop(phone)) {
+      if (!online && hasLocalShop(fullPhone)) {
         void run(() => completeAuth('shop'), 'errLogin');
         return;
       }
       // After phone entry on Sign up, ask whether they are joining as a Buyer or Seller.
+      setPendingProvider('phone');
       setPickRole(true);
       return;
     }
@@ -96,6 +127,10 @@ export default function Login() {
 
   const chooseSignUpRole = (role: Role) => {
     setSignInRole(role);
+    if (pendingProvider === 'google') {
+      void run(() => completeGoogleAuth(role), 'errGoogle');
+      return;
+    }
     void run(() => completeAuth(role), testLogin || !online ? 'errLogin' : 'errSend');
   };
 
@@ -103,7 +138,7 @@ export default function Login() {
     if (!/^\d{6}$/.test(code)) return setError(t('errCodeShort'));
     const role: Role = online ? signInRole : 'shop';
     void run(async () => {
-      await confirmCode(phone, code, role);
+      await confirmCode(fullPhone, code, role);
       router.replace(role === 'customer' ? '/browse' : '/');
     }, 'errCode');
   };
@@ -132,7 +167,7 @@ export default function Login() {
 
         {codeSent ? (
           <View style={own.formCard}>
-            <Muted>{t('codeSentTo', { phone })}</Muted>
+            <Muted>{t('codeSentTo', { phone: displayPhone })}</Muted>
             <Field
               key="code"
               label={t('code')}
@@ -182,6 +217,7 @@ export default function Login() {
                     onPress={() => {
                       setMode(item);
                       setError('');
+                      setPhoneError(false);
                     }}
                     style={[own.tab, active && own.tabActive]}
                   >
@@ -193,14 +229,47 @@ export default function Login() {
               })}
             </View>
 
-            <Field
-              key="phone"
-              label={t('phone')}
+            {online && (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={submitGoogle}
+                  style={({ pressed }) => [own.googleBtn, (pressed || busy) && styles.pressed]}
+                >
+                  <Ionicons name="logo-google" size={18} color={OBSIDIAN} />
+                  <Text style={own.googleBtnText}>{busy ? t('wait') : t('continueWithGoogle')}</Text>
+                </Pressable>
+                <View style={own.orRow}>
+                  <View style={own.orLine} />
+                  <Text style={own.orText}>{t('orUsePhone')}</Text>
+                  <View style={own.orLine} />
+                </View>
+              </>
+            )}
+
+            <PhoneInput
+              label={t(country.dial === '+91' ? 'phone' : 'phoneIntl')}
+              country={country}
               value={phone}
-              onChangeText={(text) => setPhone(text.replace(/\D/g, ''))}
-              keyboardType="number-pad"
-              maxLength={10}
-              placeholder="9876543210"
+              hasError={phoneError}
+              onChangeCountry={(next) => {
+                setCountry(next);
+                setPhoneError(false);
+                setError('');
+              }}
+              onChangeValue={(next) => {
+                setPhone(next);
+                if (phoneError) {
+                  setPhoneError(false);
+                  setError('');
+                }
+              }}
+              searchPlaceholder={t('searchCountry')}
+              customTitle={t('customCountryCode')}
+              customHint={t('customCountryHint')}
+              applyLabel={t('applyCode')}
+              noResultsLabel={t('noCountryMatch')}
             />
 
             {mode === 'signin' && (
@@ -326,6 +395,21 @@ const own = StyleSheet.create({
     alignItems: 'center',
   },
   primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  googleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: '#fff',
+    borderWidth: 1.5,
+    borderColor: colors.line,
+    borderRadius: 14,
+    paddingVertical: 14,
+  },
+  googleBtnText: { color: OBSIDIAN, fontSize: 15, fontWeight: '800' },
+  orRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 2 },
+  orLine: { flex: 1, height: 1, backgroundColor: colors.line },
+  orText: { fontSize: 12, fontWeight: '700', color: colors.muted },
   roleSection: { gap: 10 },
   stepHeading: { fontSize: 22, fontWeight: '800', color: OBSIDIAN },
   roleCard: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 20, paddingHorizontal: 16 },

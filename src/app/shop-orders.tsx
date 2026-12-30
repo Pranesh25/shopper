@@ -65,7 +65,7 @@ export default function ShopOrders() {
             <Muted>
               {[
                 t(order.fulfillment === 'delivery' ? 'delivery' : 'pickup'),
-                order.phone ? t('orderFrom', { phone: order.phone }) : '',
+                order.phone ? t('orderFrom', { phone: order.phone }) : order.email || '',
                 t('minutesAgo', { n: Math.max(0, Math.round((now - order.at) / 60000)) }),
               ]
                 .filter(Boolean)

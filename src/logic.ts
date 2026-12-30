@@ -139,28 +139,6 @@ export function addOrderBill(
   return addBill({ ...data, customers }, { id, customerId: customer.id, lines, total: order.total, method, at: Date.now() });
 }
 
-export function withSampleCustomers(data: ShopData, names: string[]): ShopData {
-  const now = Date.now();
-  const customers = names.map((name) => ({ id: newId(), name, phone: '', createdAt: now - 60 * DAY }));
-  const item = data.items[0];
-  const sale = (index: number, method: Bill['method'], daysAgo: number): Bill => {
-    const price = item?.price ?? 100;
-    return {
-      id: newId(),
-      customerId: customers[index].id,
-      lines: [{ name: item?.name ?? '-', price, qty: 1 }],
-      total: price,
-      method,
-      at: now - daysAgo * DAY,
-    };
-  };
-  return {
-    ...data,
-    customers: [...customers, ...data.customers],
-    bills: [sale(2, 'cash', 0), sale(0, 'udhaar', 2), sale(1, 'upi', 45), ...data.bills],
-  };
-}
-
 export function callShop(phone: string) {
   Linking.openURL(`tel:+91${phone}`).catch((error) => console.error('Could not call', error));
 }

@@ -49,7 +49,8 @@
         {
           "contactsPermission": "Shopper accesses your contacts so you can quickly add customers and their phone numbers."
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "scheme": "shopper"
   }

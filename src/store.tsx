@@ -2,7 +2,21 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { fetchAccount, insertShop, online, send, sendCode, signInAsTester, supabase, testLogin, verifyCode } from './backend';
+import {
+  AuthUserInfo,
+  fetchAccount,
+  insertShop,
+  online,
+  readAuthUser,
+  send,
+  sendCode,
+  signInAsTester,
+  signInWithGoogle,
+  supabase,
+  takePendingRole,
+  testLogin,
+  verifyCode,
+} from './backend';
 import { Lang, T, translator } from './i18n';
 import type { DocKey } from './compliance';
 import { changes, Op } from './sync';
@@ -82,6 +96,7 @@ export type SavedAddress = {
 export type ViewerProfile = {
   name: string;
   phone: string;
+  email?: string;
   addresses: SavedAddress[];
   selectedAddressId?: string;
 };
@@ -177,10 +192,10 @@ type DB = {
   current: string | null;
   accounts: Record<string, ShopData>;
   pending: Record<string, Op[]>;
-  viewer?: { id: string; phone: string } | null;
-  /** Buyer/viewer settings: name, phone, and multiple categorized addresses. */
+  viewer?: { id: string; phone: string; email?: string; name?: string } | null;
+  /** Buyer/viewer settings: name, phone, email, and multiple categorized addresses. */
   viewerProfile?: ViewerProfile;
-  /** Shopping lists, by buyer phone number. */
+  /** Shopping lists, by buyer ID (falls back to legacy phone key if present). */
   carts?: Record<string, CartLine[]>;
   /** Shopping list while browsing as a guest before signing in. */
   guestCart?: CartLine[];
@@ -221,6 +236,8 @@ type Store = {
   /** Sends a login code, or logs straight in when no code is needed. */
   startLogin: (phone: string, role: Role) => Promise<'code' | 'in'>;
   confirmCode: (phone: string, code: string, role: Role) => Promise<void>;
+  /** Starts Google OAuth via Supabase (web redirect or mobile auth browser). */
+  startGoogleLogin: (role: Role) => Promise<'redirect' | 'in' | 'cancel'>;
   hasLocalShop: (phone: string) => boolean;
   createShop: (ownerName: string, shop: Shop, items: Item[]) => Promise<void>;
   logout: () => void;
@@ -259,23 +276,59 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const queue = db.current ? (db.pending[db.current] ?? []) : [];
 
+  const mergeViewerInto = (
+    old: DB,
+    id: string,
+    phone: string,
+    email = '',
+    name = '',
+  ): DB => {
+    const existing = old.carts?.[id] ?? (phone ? old.carts?.[phone] : undefined) ?? [];
+    const guest = old.guestCart ?? [];
+    const merged = [...existing];
+    for (const line of guest) {
+      const index = merged.findIndex((m) => m.shopId === line.shopId && m.name === line.name);
+      if (index >= 0) merged[index] = { ...merged[index], qty: Math.min(99, merged[index].qty + line.qty) };
+      else merged.push(line);
+    }
+    return {
+      ...old,
+      current: null,
+      viewer: { id, phone, email: email || old.viewer?.email, name: name || old.viewer?.name },
+      viewerProfile: {
+        name: old.viewerProfile?.name || name,
+        phone: old.viewerProfile?.phone || phone,
+        email: email || old.viewerProfile?.email,
+        addresses: old.viewerProfile?.addresses ?? [],
+        selectedAddressId: old.viewerProfile?.selectedAddressId,
+      },
+      carts: guest.length || !old.carts?.[id] ? { ...old.carts, [id]: merged } : old.carts,
+      guestCart: [],
+    };
+  };
+
   useEffect(() => {
     (async () => {
-      const saved = await readSaved();
+      let saved = await readSaved();
       if (supabase) {
         const { data, error } = await supabase.auth.getSession();
-        const userId = data.session?.user.id;
-        if (saved.viewer && saved.viewer.id === userId) {
-          saved.current = null;
-        } else if (userId) {
-          saved.viewer = null;
-          saved.current = saved.accounts[userId] ? userId : null;
-          if (!saved.current) {
-            try {
-              saved.accounts[userId] = await fetchAccount(data.session!.user.phone?.slice(-10) ?? '');
-              saved.current = userId;
-            } catch (problem) {
-              console.warn('Could not download the shop', problem);
+        const sessionUser = data.session?.user;
+        if (sessionUser) {
+          const info = readAuthUser(sessionUser);
+          const pendingRole = await takePendingRole();
+          if (pendingRole === 'customer' || (!pendingRole && saved.viewer && saved.viewer.id === info.id)) {
+            saved = mergeViewerInto(saved, info.id, info.phone, info.email, info.name);
+          } else {
+            saved.viewer = null;
+            if (saved.accounts[info.id]) {
+              saved.current = info.id;
+            } else {
+              try {
+                saved.accounts[info.id] = await fetchAccount(info.phone, info.email, info.name);
+                saved.current = info.id;
+              } catch (problem) {
+                console.warn('Could not download the shop', problem);
+              }
             }
           }
         } else if (!error || (!saved.viewer && !saved.accounts[saved.current ?? ''])) {
@@ -359,8 +412,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       void supabase!.auth.startAutoRefresh();
       void refresh();
     });
-    const { data } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') setDB((old) => ({ ...old, current: null, viewer: null }));
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        setDB((old) => ({ ...old, current: null, viewer: null }));
+        return;
+      }
+      if (event === 'SIGNED_IN' && session?.user) {
+        const info = readAuthUser(session.user);
+        const state = latest.current;
+        if (state.current === info.id || state.viewer?.id === info.id) return;
+        void (async () => {
+          const pendingRole = await takePendingRole();
+          if (pendingRole === 'customer') {
+            setDB((old) => mergeViewerInto(old, info.id, info.phone, info.email, info.name));
+            return;
+          }
+          if (!pendingRole) return;
+          try {
+            const account = await fetchAccount(info.phone, info.email, info.name);
+            setDB((old) => ({
+              ...old,
+              viewer: null,
+              current: info.id,
+              accounts: { ...old.accounts, [info.id]: account },
+            }));
+          } catch (problem) {
+            console.warn('Could not load account after sign-in', problem);
+          }
+        })();
+      }
     });
     return () => {
       app.remove();
@@ -368,30 +448,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [ready]);
 
-  const enterAsViewer = (id: string, phone: string) =>
-    setDB((old) => {
-      const existing = old.carts?.[phone] ?? [];
-      const guest = old.guestCart ?? [];
-      const merged = [...existing];
-      for (const line of guest) {
-        const index = merged.findIndex((m) => m.shopId === line.shopId && m.name === line.name);
-        if (index >= 0) merged[index] = { ...merged[index], qty: Math.min(99, merged[index].qty + line.qty) };
-        else merged.push(line);
-      }
-      return {
-        ...old,
-        current: null,
-        viewer: { id, phone },
-        viewerProfile: {
-          name: old.viewerProfile?.name ?? '',
-          phone: old.viewerProfile?.phone || phone,
-          addresses: old.viewerProfile?.addresses ?? [],
-          selectedAddressId: old.viewerProfile?.selectedAddressId,
-        },
-        carts: guest.length ? { ...old.carts, [phone]: merged } : old.carts,
-        guestCart: [],
-      };
-    });
+  const enterAsViewer = (id: string, phone: string, email = '', name = '') =>
+    setDB((old) => mergeViewerInto(old, id, phone, email, name));
+
+  const completeOAuthSession = async (info: AuthUserInfo, role: Role) => {
+    if (role === 'customer') {
+      enterAsViewer(info.id, info.phone, info.email, info.name);
+      return;
+    }
+    const keep = db.pending[info.id]?.length ? db.accounts[info.id] : undefined;
+    const account = keep ?? (await fetchAccount(info.phone, info.email, info.name));
+    setDB((old) => ({
+      ...old,
+      viewer: null,
+      current: info.id,
+      accounts: { ...old.accounts, [info.id]: account },
+    }));
+  };
+
+  const startGoogleLogin: Store['startGoogleLogin'] = async (role) => {
+    const outcome = await signInWithGoogle(role);
+    if (outcome.status === 'in') {
+      await completeOAuthSession(outcome.user, role);
+      return 'in';
+    }
+    return outcome.status;
+  };
 
   const startLogin: Store['startLogin'] = async (phone, role) => {
     if (testLogin) {
@@ -489,9 +571,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const changeCart = (change: (lines: CartLine[]) => CartLine[]) =>
     setDB((old) => {
-      const phone = old.viewer?.phone;
-      if (!phone) return { ...old, guestCart: change(old.guestCart ?? []) };
-      return { ...old, carts: { ...old.carts, [phone]: change(old.carts?.[phone] ?? []) } };
+      const v = old.viewer;
+      if (!v) return { ...old, guestCart: change(old.guestCart ?? []) };
+      const key = v.id;
+      const current = old.carts?.[key] ?? (v.phone ? old.carts?.[v.phone] : undefined) ?? [];
+      return { ...old, carts: { ...old.carts, [key]: change(current) } };
     });
 
   const setQty: Store['setQty'] = ({ shopId, shopName, shopSlug, name, price, imageUrl }, qty) =>
@@ -503,8 +587,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
 
   const emptyProfile: ViewerProfile = {
-    name: db.viewerProfile?.name ?? '',
+    name: db.viewerProfile?.name ?? db.viewer?.name ?? '',
     phone: db.viewerProfile?.phone || db.viewer?.phone || '',
+    email: db.viewerProfile?.email || db.viewer?.email || '',
     addresses: db.viewerProfile?.addresses ?? [],
     selectedAddressId: db.viewerProfile?.selectedAddressId,
   };
@@ -513,8 +598,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setDB((old) => ({
       ...old,
       viewerProfile: {
-        name: old.viewerProfile?.name ?? '',
+        name: old.viewerProfile?.name ?? old.viewer?.name ?? '',
         phone: old.viewerProfile?.phone || old.viewer?.phone || '',
+        email: old.viewerProfile?.email || old.viewer?.email || '',
         addresses: old.viewerProfile?.addresses ?? [],
         selectedAddressId: old.viewerProfile?.selectedAddressId,
         ...patch,
@@ -585,11 +671,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     saveAddress,
     deleteAddress,
     selectAddress,
-    cart: (db.viewer ? db.carts?.[db.viewer.phone] : db.guestCart) || [],
+    cart: (db.viewer ? (db.carts?.[db.viewer.id] ?? (db.viewer.phone ? db.carts?.[db.viewer.phone] : undefined)) : db.guestCart) || [],
     setQty,
     clearShop: (shopId) => changeCart((lines) => lines.filter((line) => line.shopId !== shopId)),
     startLogin,
     confirmCode,
+    startGoogleLogin,
     hasLocalShop: (phone) => !!db.accounts[phone]?.shop,
     createShop,
     logout,

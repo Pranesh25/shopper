@@ -74,12 +74,3 @@ export async function readDeviceContacts(): Promise<LoadContactsResult> {
     return { status: 'error', contacts: [] };
   }
 }
-
-/** Explicitly labeled preview contacts shown only on Web when the user clicks Preview. */
-export const WEB_PREVIEW_CONTACTS: DeviceContact[] = [
-  { id: 'prev-1', name: 'Amit Verma', phone: '9876543210', label: 'mobile', email: 'amit.verma@example.com' },
-  { id: 'prev-2', name: 'Priya Sharma', phone: '9812345678', label: 'mobile' },
-  { id: 'prev-3', name: 'Suresh Yadav', phone: '9900112233', label: 'work' },
-  { id: 'prev-4', name: 'Neha Singh', phone: '9123456780', label: 'mobile', email: 'neha.s@example.com' },
-  { id: 'prev-5', name: 'Sanjay Gupta', phone: '9765432109', label: 'home' },
-];

@@ -1,13 +1,18 @@
 // Everything that talks to Supabase. Without the two settings in .env.local the app
 // stays in demo mode: no login codes, and data kept only on the device.
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
+import { makeRedirectUri } from 'expo-auth-session';
+import * as WebBrowser from 'expo-web-browser';
+import { Platform } from 'react-native';
 
 import type { Coords } from './location';
-import type { Shop, ShopData } from './store';
+import type { Role, Shop, ShopData } from './store';
 import { fromRow, Op, Table } from './sync';
 import type { ShopMode, ShopType } from './templates';
 import { getShopMode } from './templates';
+
+WebBrowser.maybeCompleteAuthSession();
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -16,9 +21,150 @@ export const mockMode = process.env.EXPO_PUBLIC_MOCK_MODE === 'true';
 export const supabase: SupabaseClient | null =
   !mockMode && url && key
     ? createClient(url, key, {
-        auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
+        auth: {
+          storage: AsyncStorage,
+          autoRefreshToken: true,
+          persistSession: true,
+          detectSessionInUrl: Platform.OS === 'web',
+          flowType: 'pkce',
+        },
       })
     : null;
+
+const PENDING_ROLE_KEY = 'shopper-oauth-role-v1';
+
+export type AuthUserInfo = {
+  id: string;
+  phone: string;
+  email: string;
+  name: string;
+};
+
+export function readAuthUser(user: User): AuthUserInfo {
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const rawPhone = String(user.phone || meta.dev_phone || '').replace(/\D/g, '');
+  const phone = rawPhone.length >= 10 ? rawPhone.slice(-10) : '';
+  const email = String(user.email || meta.email || '').trim();
+  const name = String(meta.full_name || meta.name || '').trim();
+  return { id: user.id, phone, email, name };
+}
+
+export async function savePendingRole(role: Role) {
+  await AsyncStorage.setItem(PENDING_ROLE_KEY, role);
+}
+
+export async function takePendingRole(): Promise<Role | null> {
+  const saved = await AsyncStorage.getItem(PENDING_ROLE_KEY);
+  if (saved) await AsyncStorage.removeItem(PENDING_ROLE_KEY);
+  return saved === 'customer' || saved === 'shop' ? saved : null;
+}
+
+export async function clearPendingRole() {
+  await AsyncStorage.removeItem(PENDING_ROLE_KEY);
+}
+
+function getOAuthRedirectUri(): string {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    return `${window.location.origin}/login`;
+  }
+  return makeRedirectUri({ scheme: 'shopper', path: 'login' });
+}
+
+function extractParam(rawUrl: string, name: string): string | null {
+  const [, afterHash] = rawUrl.split('#');
+  const queryPart = rawUrl.split('?')[1]?.split('#')[0] ?? '';
+  if (queryPart) {
+    const val = new URLSearchParams(queryPart).get(name);
+    if (val) return val;
+  }
+  if (afterHash) {
+    const val = new URLSearchParams(afterHash).get(name);
+    if (val) return val;
+  }
+  return null;
+}
+
+/**
+ * Starts Google OAuth via Supabase.
+ * - On web, redirects the browser (and saves the chosen role so startup restores Buyer vs Seller).
+ * - On iOS/Android, opens the in-app auth browser session and exchanges the PKCE code.
+ */
+export async function signInWithGoogle(
+  role: Role,
+): Promise<{ status: 'redirect' } | { status: 'cancel' } | { status: 'in'; user: AuthUserInfo }> {
+  const db = client();
+  await savePendingRole(role);
+  const redirectTo = getOAuthRedirectUri();
+
+  if (Platform.OS === 'web') {
+    const { error } = await db.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo,
+        queryParams: { prompt: 'select_account' },
+      },
+    });
+    if (error) {
+      await clearPendingRole();
+      throw error;
+    }
+    return { status: 'redirect' };
+  }
+
+  const { data, error } = await db.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo,
+      skipBrowserRedirect: true,
+      queryParams: { prompt: 'select_account' },
+    },
+  });
+  if (error || !data?.url) {
+    await clearPendingRole();
+    throw error ?? new Error('No OAuth URL returned from Supabase');
+  }
+
+  const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+  if (result.type !== 'success' || !result.url) {
+    await clearPendingRole();
+    return { status: 'cancel' };
+  }
+
+  const oauthError = extractParam(result.url, 'error_description') || extractParam(result.url, 'error');
+  if (oauthError) {
+    await clearPendingRole();
+    throw new Error(decodeURIComponent(oauthError));
+  }
+
+  const code = extractParam(result.url, 'code');
+  if (code) {
+    const { data: exchanged, error: exchangeError } = await db.auth.exchangeCodeForSession(code);
+    if (exchangeError || !exchanged.user) {
+      await clearPendingRole();
+      throw exchangeError ?? new Error('Could not complete Google sign-in');
+    }
+    await clearPendingRole();
+    return { status: 'in', user: readAuthUser(exchanged.user) };
+  }
+
+  const accessToken = extractParam(result.url, 'access_token');
+  const refreshToken = extractParam(result.url, 'refresh_token');
+  if (accessToken && refreshToken) {
+    const { data: set, error: setError } = await db.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+    if (setError || !set.user) {
+      await clearPendingRole();
+      throw setError ?? new Error('Could not establish Google session');
+    }
+    await clearPendingRole();
+    return { status: 'in', user: readAuthUser(set.user) };
+  }
+
+  await clearPendingRole();
+  throw new Error('Missing auth code in Google redirect');
+}
 
 export const online = supabase !== null;
 
@@ -30,7 +176,11 @@ function client() {
   return supabase;
 }
 
-const fullNumber = (phone: string) => `+91${phone}`;
+const fullNumber = (phone: string) => {
+  const trimmed = phone.trim();
+  if (trimmed.startsWith('+')) return `+${trimmed.replace(/\D/g, '')}`;
+  return `+91${trimmed.replace(/\D/g, '')}`;
+};
 
 /** Runs one of the database functions. */
 async function call(name: string, args?: Record<string, unknown>): Promise<any> {
@@ -79,8 +229,17 @@ async function allRows(table: Table, shopId: string) {
 }
 
 /** Downloads everything belonging to the logged in shopkeeper. */
-export async function fetchAccount(phone: string): Promise<ShopData> {
-  const empty: ShopData = { ownerName: '', phone, items: [], customers: [], bills: [], payments: [], appointments: [] };
+export async function fetchAccount(phone: string, email = '', ownerName = ''): Promise<ShopData> {
+  const empty: ShopData = {
+    ownerName,
+    phone,
+    email,
+    items: [],
+    customers: [],
+    bills: [],
+    payments: [],
+    appointments: [],
+  };
   const { data: shops, error } = await client().from('shops').select('*').limit(1);
   if (error) throw error;
   const row = shops[0];
@@ -95,8 +254,10 @@ export async function fetchAccount(phone: string): Promise<ShopData> {
   ]);
 
   return {
-    ownerName: row.owner_name,
-    phone: String(row.phone).slice(-10) || phone,
+    ownerName: row.owner_name || ownerName,
+    phone: (row.phone ? String(row.phone).slice(-10) : '') || phone,
+    whatsapp: row.whatsapp ?? '',
+    email: row.email || email,
     shop: {
       id: row.id,
       code: row.code,
@@ -396,7 +557,7 @@ type Order = {
   at: number;
 };
 /** An order as the seller sees it. */
-export type ShopOrder = Order & { phone: string };
+export type ShopOrder = Order & { phone: string; email?: string };
 /** An order as the buyer who sent it sees it. */
 export type MyOrder = Order & { shopId: string; shopName: string; shopSlug: string | null; phone: string; lat: number | null; lng: number | null };
 
@@ -418,7 +579,7 @@ const order = (r: any): Order => ({
 export async function placeOrder(
   shopId: string,
   lines: { name: string; qty: number }[],
-  opts?: { fulfillment?: Fulfillment; deliveryAddress?: string; note?: string },
+  opts?: { fulfillment?: Fulfillment; deliveryAddress?: string; note?: string; buyerPhone?: string },
 ) {
   await call('place_order', {
     p_shop: shopId,
@@ -426,6 +587,7 @@ export async function placeOrder(
     p_fulfillment: opts?.fulfillment ?? 'pickup',
     p_delivery_address: opts?.deliveryAddress ?? '',
     p_note: opts?.note ?? '',
+    p_buyer_phone: opts?.buyerPhone ?? '',
   });
 }
 
@@ -448,7 +610,7 @@ export async function cancelOrder(id: string) {
 
 export async function shopOrders(): Promise<ShopOrder[]> {
   const rows: any[] = await call('shop_orders');
-  return rows.map((r) => ({ ...order(r), phone: r.buyer_phone }));
+  return rows.map((r) => ({ ...order(r), phone: r.buyer_phone ?? '', email: r.buyer_email ?? '' }));
 }
 
 export async function setOrderStatus(id: string, status: OrderStatus) {

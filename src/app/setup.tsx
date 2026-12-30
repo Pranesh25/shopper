@@ -7,7 +7,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { checkSlugAvailable } from '../backend';
 import { DEFAULT_BRAND_COLOR, isValidSlug, slugify } from '../brand';
 import { ColorPicker } from '../color-picker';
-import { isDemoSlugTaken } from '../demo-shops';
 import { Coords, currentPosition } from '../location';
 import { newId, toNumber } from '../logic';
 import { useStore } from '../store';
@@ -31,7 +30,7 @@ export default function Setup() {
   // Phase 1: Seller personal details
   const [ownerName, setOwnerName] = useState(data?.ownerName ?? '');
   const phone = (data?.phone ?? '').replace(/\D/g, '');
-  const [sameWhatsapp, setSameWhatsapp] = useState(true);
+  const [sameWhatsapp, setSameWhatsapp] = useState(Boolean(phone));
   const [whatsapp, setWhatsapp] = useState(data?.whatsapp || data?.phone || '');
   const [email, setEmail] = useState(data?.email ?? '');
 
@@ -66,10 +65,6 @@ export default function Setup() {
     let stale = false;
     const timer = setTimeout(() => {
       setSlugCheck({ slug: liveSlug, status: 'checking' });
-      if (isDemoSlugTaken(liveSlug)) {
-        if (!stale) setSlugCheck({ slug: liveSlug, status: 'taken' });
-        return;
-      }
       checkSlugAvailable(liveSlug).then((ok) => {
         if (stale) return;
         if (ok === null) setSlugCheck(undefined);
@@ -86,7 +81,7 @@ export default function Setup() {
     const cleanPhone = phone.replace(/\D/g, '');
     const cleanWa = (sameWhatsapp ? cleanPhone : whatsapp).replace(/\D/g, '');
     if (!ownerName.trim()) return setError(t('errName'));
-    if (!/^\d{10}$/.test(cleanWa)) return setError(t('errWhatsapp'));
+    if (cleanWa && !/^\d{10}$/.test(cleanWa)) return setError(t('errWhatsapp'));
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError(t('errEmail'));
 
     setError('');
@@ -179,31 +174,34 @@ export default function Setup() {
               <Field label={t('yourName')} value={ownerName} onChangeText={setOwnerName} placeholder="Rahul Sharma" />
               {!!phone && <Muted>{`${t('phone')}: +91 ${phone}`}</Muted>}
 
-              <Pressable
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: sameWhatsapp }}
-                onPress={() => {
-                  const next = !sameWhatsapp;
-                  setSameWhatsapp(next);
-                  if (next) setWhatsapp(phone);
-                }}
-                style={own.checkRow}
-              >
-                <Ionicons
-                  name={sameWhatsapp ? 'checkbox' : 'square-outline'}
-                  size={22}
-                  color={sameWhatsapp ? GREEN : colors.muted}
-                />
-                <Text style={own.checkLabel}>{t('sameAsPhone')}</Text>
-              </Pressable>
+              {!!phone && (
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: sameWhatsapp }}
+                  onPress={() => {
+                    const next = !sameWhatsapp;
+                    setSameWhatsapp(next);
+                    if (next) setWhatsapp(phone);
+                  }}
+                  style={own.checkRow}
+                >
+                  <Ionicons
+                    name={sameWhatsapp ? 'checkbox' : 'square-outline'}
+                    size={22}
+                    color={sameWhatsapp ? GREEN : colors.muted}
+                  />
+                  <Text style={own.checkLabel}>{t('sameAsPhone')}</Text>
+                </Pressable>
+              )}
 
-              {!sameWhatsapp && (
+              {(!phone || !sameWhatsapp) && (
                 <Field
-                  label={t('whatsappNumber')}
+                  label={t('whatsappOptional')}
                   value={whatsapp}
                   onChangeText={(val) => setWhatsapp(val.replace(/\D/g, ''))}
                   keyboardType="number-pad"
                   maxLength={10}
+                  placeholder="9876543210"
                 />
               )}
 

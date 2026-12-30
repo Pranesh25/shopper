@@ -2,7 +2,7 @@
 // Run with: npm run test:privacy
 import { PGlite } from '@electric-sql/pglite';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const db = new PGlite();
 
@@ -12,20 +12,28 @@ await db.exec(`
   create role authenticated nologin;
   create schema auth;
   create table auth.users (
-    id uuid primary key, phone text, is_anonymous boolean not null default false,
+    id uuid primary key, phone text, email text, is_anonymous boolean not null default false,
     raw_user_meta_data jsonb not null default '{}', created_at timestamptz not null default now());
   create function auth.uid() returns uuid language sql stable as
     $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   create function auth.jwt() returns jsonb language sql stable security definer as
     $$ select jsonb_build_object('is_anonymous', (select is_anonymous from auth.users where id = auth.uid())) $$;
-  grant usage on schema auth, public to anon, authenticated;
+  create schema storage;
+  create table storage.buckets (
+    id text primary key, name text not null, public boolean not null default false,
+    file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.objects (
+    id uuid primary key default gen_random_uuid(), bucket_id text, name text);
+  create function storage.foldername(name text) returns text[] language sql immutable as
+    $$ select string_to_array(regexp_replace(name, '/[^/]*$', ''), '/') $$;
+  grant usage on schema auth, public, storage to anon, authenticated;
   alter default privileges in schema public grant all on tables to anon, authenticated;
 `);
-await db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
-await db.exec(readFileSync(new URL('./viewer.sql', import.meta.url), 'utf8'));
-await db.exec(readFileSync(new URL('./requests.sql', import.meta.url), 'utf8'));
-await db.exec(readFileSync(new URL('./orders.sql', import.meta.url), 'utf8'));
-await db.exec(readFileSync(new URL('./storefront.sql', import.meta.url), 'utf8'));
+const migrationsDir = new URL('./migrations/', import.meta.url);
+const migrationFiles = readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
+for (const file of migrationFiles) {
+  await db.exec(readFileSync(new URL(file, migrationsDir), 'utf8'));
+}
 
 const RAJU = '11111111-1111-1111-1111-111111111111';
 const GUPTA = '22222222-2222-2222-2222-222222222222';
@@ -438,6 +446,59 @@ await check('cleanup removes only test data older than 24 hours', async () => {
   assert.equal(await count('shops'), 2, 'real shops stay');
   assert.equal(await count('auth.users'), 2, 'real users stay');
   assert.equal((await rows("select * from items where id = 't1'")).length, 0);
+});
+
+const GOOGLE_SELLER = '77777777-7777-7777-7777-777777777777';
+const GOOGLE_BUYER = '88888888-8888-8888-8888-888888888888';
+await db.exec('reset role');
+await db.query(
+  'insert into auth.users (id, email) values ($1, $2), ($3, $4)',
+  [GOOGLE_SELLER, 'seller@gmail.com', GOOGLE_BUYER, 'buyer@gmail.com'],
+);
+
+await check('Google Sign-In seller creates a shop without a phone number and gets slug + email', async () => {
+  await signIn(GOOGLE_SELLER);
+  const [shop] = await rows(
+    "insert into shops (name, owner_name, whatsapp) values ('Fresh Corner', 'Maya', '9876543210') returning *",
+  );
+  await db.query('update shops set visible = true where id = $1', [shop.id]);
+  assert.equal(shop.phone, '');
+  assert.equal(shop.email, 'seller@gmail.com');
+  assert.equal(shop.slug, 'fresh-corner');
+  await db.query("insert into items (shop_id, id, name, price) values ($1, 'm1', 'Milk', 60)", [shop.id]);
+  await signIn(GOOGLE_BUYER);
+  assert.equal((await view(shop.id)).phone, '9876543210', 'falls back to whatsapp for public view');
+});
+
+await check('Google Sign-In buyer can place an order without a verified phone number', async () => {
+  await signIn(GOOGLE_SELLER);
+  const [shop] = await rows('select id from shops limit 1');
+  await signIn(GOOGLE_BUYER);
+  const orderId = (await rows(
+    "select place_order($1, $2, 'pickup', '', 'Call on arrival', '9123456789') as id",
+    [shop.id, JSON.stringify([{ name: 'Milk', qty: 2 }])],
+  ))[0].id;
+  await signIn(GOOGLE_SELLER);
+  const seen = (await forShop()).find((o) => o.id === orderId);
+  assert.equal(seen.buyer_phone, '9123456789');
+  assert.equal(seen.buyer_email, 'buyer@gmail.com');
+  await signIn(GOOGLE_BUYER);
+  assert.equal((await mine())[0].shop_phone, '9876543210');
+});
+
+await check('cancelled Google buyer order hides both phone and email from seller', async () => {
+  await signIn(GOOGLE_SELLER);
+  const [shop] = await rows('select id from shops limit 1');
+  await signIn(GOOGLE_BUYER);
+  const orderId = (await rows(
+    "select place_order($1, $2) as id",
+    [shop.id, JSON.stringify([{ name: 'Milk', qty: 1 }])],
+  ))[0].id;
+  await cancel(orderId);
+  await signIn(GOOGLE_SELLER);
+  const seen = (await forShop()).find((o) => o.id === orderId);
+  assert.equal(seen.buyer_phone, '');
+  assert.equal(seen.buyer_email, '');
 });
 
 console.log(`\n${passed} privacy checks passed`);

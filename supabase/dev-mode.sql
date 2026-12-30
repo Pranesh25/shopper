@@ -3,10 +3,13 @@
 -- Test users are Supabase "anonymous" users: turn on "Allow anonymous sign-ins".
 
 -- A test user has no verified phone, so the shop keeps the number typed at login.
+-- Preserves slug generation and optional Google email fallback if storefront.sql/google-auth.sql are applied.
 create or replace function public.set_shop_details() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
   prefix text := coalesce(nullif(upper(substr(regexp_replace(new.name, '[^A-Za-z]', '', 'g'), 1, 4)), ''), 'SHOP');
+  base_slug text;
+  candidate text;
   digits int := 4;
   tries int := 0;
 begin
@@ -16,9 +19,35 @@ begin
     tries := tries + 1;
     if tries % 5 = 0 then digits := digits + 1; end if;
   end loop;
-  new.phone := coalesce(
-    (select coalesce(nullif(u.phone, ''), '91' || (u.raw_user_meta_data ->> 'dev_phone'))
-     from auth.users u where u.id = new.owner_id), '');
+  select
+    case
+      when coalesce(nullif(u.phone, ''), '') <> '' then u.phone
+      when u.is_anonymous and coalesce(u.raw_user_meta_data ->> 'dev_phone', '') <> ''
+        then '91' || (u.raw_user_meta_data ->> 'dev_phone')
+      else ''
+    end,
+    coalesce(nullif(btrim(new.email), ''), coalesce(u.email, ''))
+  into new.phone, new.email
+  from auth.users u where u.id = new.owner_id;
+  new.phone := coalesce(new.phone, '');
+  new.email := coalesce(new.email, '');
+  if coalesce(btrim(new.slug), '') = '' then
+    base_slug := trim(both '-' from regexp_replace(lower(new.name), '[^a-z0-9]+', '-', 'g'));
+    if length(base_slug) < 3 then base_slug := 'shop'; end if;
+    base_slug := left(base_slug, 30);
+    candidate := base_slug;
+    tries := 0;
+    while exists (select 1 from public.shops where slug = candidate) loop
+      tries := tries + 1;
+      candidate := left(base_slug, 28) || '-' || floor(10 + random() * 899)::int::text;
+      if tries > 20 then
+        candidate := 'shop-' || floor(10000 + random() * 89999)::int::text;
+      end if;
+    end loop;
+    new.slug := candidate;
+  else
+    new.slug := lower(btrim(new.slug));
+  end if;
   return new;
 end $$;
 

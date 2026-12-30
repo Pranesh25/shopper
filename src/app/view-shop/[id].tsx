@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator } from 'react-native';
 
 import { online, viewShop, ViewedShop } from '../../backend';
-import { demoViewShop, isDemoShopId, localShopToViewed } from '../../demo-shops';
+import { localShopToViewed } from '../../shop-preview';
 import { StorefrontView } from '../../storefront';
 import { useStore } from '../../store';
 import { colors, Failure, Muted, Screen } from '../../ui';
@@ -13,22 +13,21 @@ export default function ViewShop() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t, data } = useStore();
   const localMatch = data?.shop && data.shop.id === id ? localShopToViewed({ ...data, shop: data.shop }) : undefined;
-  const demo = isDemoShopId(id) ? demoViewShop(id) : localMatch;
   const [fetched, setFetched] = useState<{ shop?: ViewedShop | null; error?: string }>();
 
   useEffect(() => {
-    if (demo || !online) return;
+    if (localMatch || !online) return;
     let stale = false;
     viewShop(id).then(
       (shop) => !stale && setFetched({ shop }),
-      () => !stale && setFetched({ shop: demoViewShop(id) }),
+      (problem) => !stale && setFetched({ error: String((problem as { message?: string })?.message ?? problem) }),
     );
     return () => {
       stale = true;
     };
-  }, [id, demo]);
+  }, [id, localMatch]);
 
-  const result = demo ? { shop: demo } : !online ? { shop: null } : fetched;
+  const result = localMatch ? { shop: localMatch } : !online ? { shop: null } : fetched;
 
   if (!result || result.error || !result.shop) {
     return (
