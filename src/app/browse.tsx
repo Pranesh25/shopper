@@ -499,6 +499,15 @@ export default function Browse() {
               <Ionicons name="storefront" size={14} color="#fff" />
               <Text style={own.authPillText}>{t('shop')}</Text>
             </Pressable>
+          ) : data ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.replace('/setup')}
+              style={({ pressed }) => [own.authPill, pressed && styles.pressed]}
+            >
+              <Ionicons name="storefront" size={14} color="#fff" />
+              <Text style={own.authPillText}>{t('setupTitle')}</Text>
+            </Pressable>
           ) : (
             <>
               <Pressable

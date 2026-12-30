@@ -4,16 +4,17 @@ import { AppState } from 'react-native';
 
 import {
   AuthUserInfo,
+  clearPendingRole,
   fetchAccount,
   insertShop,
   online,
+  peekPendingRole,
   readAuthUser,
   send,
   sendCode,
   signInAsTester,
   signInWithGoogle,
   supabase,
-  takePendingRole,
   testLogin,
   verifyCode,
 } from './backend';
@@ -307,7 +308,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   };
 
+  const stripOAuthParamsOnWeb = () => {
+    if (typeof window === 'undefined' || !window.location.search) return;
+    if (!/[?&](code|state|error|error_description)=/.test(window.location.search)) return;
+    const clean = `${window.location.pathname}${window.location.hash || ''}`;
+    window.history.replaceState({}, '', clean || '/');
+  };
+
   useEffect(() => {
+    let active = true;
     (async () => {
       let saved = await readSaved();
       if (supabase) {
@@ -315,31 +324,54 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const sessionUser = data.session?.user;
         if (sessionUser) {
           const info = readAuthUser(sessionUser);
-          const pendingRole = await takePendingRole();
+          const pendingRole = await peekPendingRole();
           if (pendingRole === 'customer' || (!pendingRole && saved.viewer && saved.viewer.id === info.id)) {
             saved = mergeViewerInto(saved, info.id, info.phone, info.email, info.name);
+            if (pendingRole) await clearPendingRole();
           } else {
             saved.viewer = null;
-            if (saved.accounts[info.id]) {
+            if (saved.accounts[info.id] && !pendingRole) {
               saved.current = info.id;
             } else {
               try {
-                saved.accounts[info.id] = await fetchAccount(info.phone, info.email, info.name);
+                const fetched = await fetchAccount(info.phone, info.email, info.name);
+                // Keep any local draft if the account already existed without a shop yet.
+                saved.accounts[info.id] = fetched.shop
+                  ? fetched
+                  : (saved.accounts[info.id] ?? fetched);
                 saved.current = info.id;
+                if (pendingRole) await clearPendingRole();
               } catch (problem) {
                 console.warn('Could not download the shop', problem);
+                saved.accounts[info.id] = saved.accounts[info.id] ?? {
+                  ownerName: info.name,
+                  phone: info.phone,
+                  email: info.email,
+                  items: [],
+                  customers: [],
+                  bills: [],
+                  payments: [],
+                  appointments: [],
+                };
+                saved.current = info.id;
+                if (pendingRole) await clearPendingRole();
               }
             }
           }
+          stripOAuthParamsOnWeb();
         } else if (!error || (!saved.viewer && !saved.accounts[saved.current ?? ''])) {
           // With an error (usually no internet) we stay logged in as before.
           saved.current = null;
           saved.viewer = null;
         }
       }
+      if (!active) return;
       setDB(saved);
       setReady(true);
     })().catch((error) => console.error('Could not load saved data', error));
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -422,12 +454,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const state = latest.current;
         if (state.current === info.id || state.viewer?.id === info.id) return;
         void (async () => {
-          const pendingRole = await takePendingRole();
+          const pendingRole = await peekPendingRole();
           if (pendingRole === 'customer') {
             setDB((old) => mergeViewerInto(old, info.id, info.phone, info.email, info.name));
+            await clearPendingRole();
+            stripOAuthParamsOnWeb();
             return;
           }
-          if (!pendingRole) return;
           try {
             const account = await fetchAccount(info.phone, info.email, info.name);
             setDB((old) => ({
@@ -438,7 +471,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }));
           } catch (problem) {
             console.warn('Could not load account after sign-in', problem);
+            setDB((old) => ({
+              ...old,
+              viewer: null,
+              current: info.id,
+              accounts: {
+                ...old.accounts,
+                [info.id]: old.accounts[info.id] ?? {
+                  ownerName: info.name,
+                  phone: info.phone,
+                  email: info.email,
+                  items: [],
+                  customers: [],
+                  bills: [],
+                  payments: [],
+                  appointments: [],
+                },
+              },
+            }));
           }
+          if (pendingRole) await clearPendingRole();
+          stripOAuthParamsOnWeb();
         })();
       }
     });
@@ -565,6 +618,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    void clearPendingRole();
     setDB((old) => ({ ...old, current: null, viewer: null }));
     supabase?.auth.signOut({ scope: 'local' }).catch((error) => console.warn('Could not sign out', error));
   };

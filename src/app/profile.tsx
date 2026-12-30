@@ -27,6 +27,7 @@ const CATEGORY_META: Record<AddressCategory, { icon: keyof typeof Ionicons.glyph
 export default function ViewerProfileScreen() {
   const {
     t,
+    data,
     isViewer,
     viewerProfile,
     updateViewerProfile,
@@ -35,6 +36,8 @@ export default function ViewerProfileScreen() {
     selectAddress,
     logout,
   } = useStore();
+  const isSellerNoShop = !!data && !data.shop;
+  const isSignedIn = isViewer || !!data;
 
   const [name, setName] = useState(viewerProfile.name);
   const [phone, setPhone] = useState(viewerProfile.phone);
@@ -202,7 +205,8 @@ export default function ViewerProfileScreen() {
 
   const handleLogout = () => {
     logout();
-    router.replace('/login');
+    // Defer navigation one tick so Stack.Protected releases the /login guard first.
+    setTimeout(() => router.replace('/login'), 0);
   };
 
   return (
@@ -498,7 +502,11 @@ export default function ViewerProfileScreen() {
         <LanguageSwitch />
       </Card>
 
-      {isViewer ? (
+      {isSellerNoShop && (
+        <Button label={t('setupTitle')} onPress={() => router.replace('/setup')} />
+      )}
+
+      {isSignedIn ? (
         <Button kind="danger" label={t('logout')} onPress={handleLogout} />
       ) : (
         <Button label={t('signIn')} onPress={() => router.push('/login')} />

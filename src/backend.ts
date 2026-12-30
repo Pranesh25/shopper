@@ -53,10 +53,15 @@ export async function savePendingRole(role: Role) {
   await AsyncStorage.setItem(PENDING_ROLE_KEY, role);
 }
 
-export async function takePendingRole(): Promise<Role | null> {
+export async function peekPendingRole(): Promise<Role | null> {
   const saved = await AsyncStorage.getItem(PENDING_ROLE_KEY);
-  if (saved) await AsyncStorage.removeItem(PENDING_ROLE_KEY);
   return saved === 'customer' || saved === 'shop' ? saved : null;
+}
+
+export async function takePendingRole(): Promise<Role | null> {
+  const saved = await peekPendingRole();
+  if (saved) await AsyncStorage.removeItem(PENDING_ROLE_KEY);
+  return saved;
 }
 
 export async function clearPendingRole() {

@@ -18,9 +18,14 @@ export default function RootLayout() {
   );
 }
 
+function isOAuthReturnOnWeb() {
+  if (typeof window === 'undefined') return false;
+  return /[?&](code|access_token|error)=/.test(window.location.search + window.location.hash);
+}
+
 function Screens() {
   const { ready, data, isViewer, t } = useStore();
-  const [splashDone, setSplashDone] = useState(false);
+  const [splashDone, setSplashDone] = useState(() => isOAuthReturnOnWeb());
 
   if (!ready || !splashDone) {
     return (
@@ -52,10 +57,10 @@ function Screens() {
         <Stack.Screen name="requests" options={{ title: t('requestsTitle') }} />
         <Stack.Screen name="shop-orders" options={{ title: t('orders') }} />
       </Stack.Protected>
-      <Stack.Protected guard={!!data && !data.shop}>
+      <Stack.Protected guard={!!data && !data.shop} redirectTo={isViewer ? 'browse' : 'login'}>
         <Stack.Screen name="setup" options={{ headerShown: false }} />
       </Stack.Protected>
-      <Stack.Protected guard={!data && !isViewer}>
+      <Stack.Protected guard={!data && !isViewer} redirectTo={data?.shop ? '(tabs)' : data ? 'setup' : 'browse'}>
         <Stack.Screen name="login" options={{ headerShown: false }} />
       </Stack.Protected>
       {/* Public storefronts & discovery stay reachable via shared links or "Continue as guest". */}
