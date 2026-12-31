@@ -4,8 +4,8 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { History } from '../../history';
-import { balance, billCommits, callShop, money, newId, openSms, openWhatsApp, round, shortDateTime, toNumber } from '../../logic';
-import { Bill, BillRevision, Payment, useShop } from '../../store';
+import { applyCustomerPayment, balance, callShop, money, openSms, openWhatsApp, shortDateTime, toNumber } from '../../logic';
+import { useShop } from '../../store';
 import { Button, Card, Chips, colors, Failure, Field, Heading, Muted, Screen, styles } from '../../ui';
 
 const GREEN = '#0c831f';
@@ -41,50 +41,7 @@ export default function CustomerPage() {
     if (!(value > 0)) return setError(t('errAmount'));
     // Apply payment cleanly to the oldest open udhaar bill so both customer balance
     // and bill timeline stay 100% in sync (e.g. ₹60 pending - ₹10 received = ₹50 pending).
-    update((d) => {
-      const now = Date.now();
-      let left = value;
-      const newPayments: Payment[] = [];
-      const openBills = d.bills
-        .filter((b) => b.customerId === customer.id && b.method === 'udhaar')
-        .sort((a, b) => a.at - b.at);
-      const billUpdates = new Map<string, Bill>();
-      for (const bill of openBills) {
-        if (left <= 0) break;
-        const { remaining } = billCommits(bill, d.payments);
-        if (remaining <= 0) continue;
-        const take = round(Math.min(left, remaining));
-        const nextRemaining = Math.max(0, round(remaining - take));
-        left = round(left - take);
-        const payment: Payment = {
-          id: newId(),
-          customerId: customer.id,
-          amount: take,
-          method,
-          at: now,
-          billId: bill.id,
-        };
-        newPayments.push(payment);
-        const seed: BillRevision[] =
-          bill.revisions && bill.revisions.length > 0
-            ? bill.revisions
-            : [{ id: `${bill.id}-init`, kind: 'created', from: 0, to: bill.originalTotal ?? bill.total, delta: bill.originalTotal ?? bill.total, method: bill.method, at: bill.at }];
-        billUpdates.set(bill.id, {
-          ...bill,
-          originalTotal: bill.originalTotal ?? bill.total,
-          revisions: [...seed, { id: payment.id, kind: 'payment', from: remaining, to: nextRemaining, delta: -take, method, at: now }],
-        });
-      }
-      const updatedBills = d.bills.map((b) => billUpdates.get(b.id) ?? b);
-      if (left > 0) {
-        newPayments.push({ id: newId(), customerId: customer.id, amount: left, method, at: now });
-      }
-      return {
-        ...d,
-        bills: updatedBills,
-        payments: [...newPayments, ...d.payments],
-      };
-    });
+    update((d) => applyCustomerPayment(d, customer.id, value, method));
     setAmount('');
     setError('');
   };

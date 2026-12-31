@@ -578,6 +578,21 @@ const strings = {
   radarExpired: ['No replies in time. Try searching wider.', 'समय पूरा हुआ। फिर से खोजें।'],
   radarFulfilled: ['Shops replied! Pick an offer below.', 'दुकानों ने जवाब दिया! नीचे चुनें।'],
   chooseOfferBtn: ['Choose shop', 'यह दुकान चुनें'],
+  openSettingsBtn: ['Open settings', 'सेटिंग्स खोलें'],
+  contactsLimitedNote: ['Showing only selected contacts.', 'सिर्फ़ चुने हुए संपर्क दिख रहे हैं।'],
+  selectMoreContactsBtn: ['Select more', 'और चुनें'],
+  pickOneContactBtn: ['Pick one from phone', 'फ़ोन से एक चुनें'],
+  pickFromBrowserContactsBtn: ['Pick from phone contacts', 'फ़ोन संपर्कों से चुनें'],
+  importContactsFileBtn: ['Import .vcf / .csv file', '.vcf / .csv फ़ाइल इम्पोर्ट करें'],
+  contactsWebPickerNote: ['Tap below to allow this browser to read your saved contacts, or import a .vcf/.csv export.', 'संपर्क पढ़ने की अनुमति देने के लिए नीचे दबाएँ, या .vcf/.csv फ़ाइल इम्पोर्ट करें।'],
+  contactsWebDesktopNote: ['Browsers block reading your full phone address book on desktop. Import a .vcf/.csv file from Google/iPhone Contacts, or use Quick add.', 'डेस्कटॉप ब्राउज़र पूरे संपर्क पढ़ने से रोकते हैं। Google/iPhone से .vcf/.csv फ़ाइल इम्पोर्ट करें या नंबर सीधे जोड़ें।'],
+  contactsImportMoreBtn: ['Add more', 'और लाएँ'],
+  recordPaymentBtn: ['Receive payment', 'भुगतान जोड़ें'],
+  recordPaymentTitle: ['Record payment received', 'प्राप्त भुगतान दर्ज करें'],
+  selectCustomerLabel: ['Choose customer', 'ग्राहक चुनें'],
+  noCustomersForPayment: ['Add a customer first to record a payment.', 'भुगतान दर्ज करने के लिए पहले ग्राहक जोड़ें।'],
+  errPickCustomer: ['Please pick a customer', 'कृपया ग्राहक चुनें'],
+  pendingLabel: ['Pending', 'बाकी'],
 } as const;
 
 export type TKey = keyof typeof strings;

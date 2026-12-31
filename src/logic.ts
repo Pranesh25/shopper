@@ -114,6 +114,85 @@ export function removeBill(data: ShopData, bill: Bill): ShopData {
   return { ...data, bills: data.bills.filter((b) => b.id !== bill.id), items: moveStock(data, bill, 1) };
 }
 
+/**
+ * Applies a payment received from a customer to their oldest open udhaar bills first
+ * so both customer balance and each bill's revision timeline stay in sync.
+ */
+export function applyCustomerPayment(
+  data: ShopData,
+  customerId: string,
+  amount: number,
+  method: 'cash' | 'upi',
+  note?: string,
+): ShopData {
+  const now = Date.now();
+  const cleanNote = note?.trim() || undefined;
+  let left = round(amount);
+  const newPayments: Payment[] = [];
+  const openBills = data.bills
+    .filter((b) => b.customerId === customerId && b.method === 'udhaar')
+    .sort((a, b) => a.at - b.at);
+  const billUpdates = new Map<string, Bill>();
+  for (const bill of openBills) {
+    if (left <= 0) break;
+    const { remaining } = billCommits(bill, data.payments);
+    if (remaining <= 0) continue;
+    const take = round(Math.min(left, remaining));
+    const nextRemaining = Math.max(0, round(remaining - take));
+    left = round(left - take);
+    const payment: Payment = {
+      id: newId(),
+      customerId,
+      amount: take,
+      method,
+      at: now,
+      billId: bill.id,
+      note: cleanNote,
+    };
+    newPayments.push(payment);
+    const seed: BillRevision[] =
+      bill.revisions && bill.revisions.length > 0
+        ? bill.revisions
+        : [
+            {
+              id: `${bill.id}-init`,
+              kind: 'created',
+              from: 0,
+              to: bill.originalTotal ?? bill.total,
+              delta: bill.originalTotal ?? bill.total,
+              method: bill.method,
+              at: bill.at,
+            },
+          ];
+    billUpdates.set(bill.id, {
+      ...bill,
+      originalTotal: bill.originalTotal ?? bill.total,
+      revisions: [
+        ...seed,
+        {
+          id: payment.id,
+          kind: 'payment',
+          from: remaining,
+          to: nextRemaining,
+          delta: -take,
+          method,
+          note: cleanNote,
+          at: now,
+        },
+      ],
+    });
+  }
+  const updatedBills = data.bills.map((b) => billUpdates.get(b.id) ?? b);
+  if (left > 0) {
+    newPayments.push({ id: newId(), customerId, amount: left, method, at: now, note: cleanNote });
+  }
+  return {
+    ...data,
+    bills: updatedBills,
+    payments: [...newPayments, ...data.payments],
+  };
+}
+
 function moveStock(data: ShopData, bill: Bill, direction: 1 | -1) {
   return data.items.map((item) => {
     const sold = bill.lines.find((line) => line.itemId === item.id);

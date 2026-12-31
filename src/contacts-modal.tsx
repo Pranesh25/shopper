@@ -1,8 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { DeviceContact, normalizePhone, readDeviceContacts } from './contacts';
+import {
+  canUseWebContactPicker,
+  DeviceContact,
+  expandLimitedContacts,
+  hasContactsPermission,
+  normalizePhone,
+  pickAndParseContactsFile,
+  pickSingleDeviceContact,
+  pickWebContacts,
+  readDeviceContacts,
+} from './contacts';
 import { callShop, openSms, openWhatsApp, shortDateTime } from './logic';
 import { prefixScore } from './search';
 import { Customer, useShop } from './store';
@@ -35,30 +45,101 @@ export function ContactsModal({
   onDialCustomer,
 }: Props) {
   const { t, lang } = useShop();
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const [tabOverride, setTabOverride] = useState<Tab | null>(null);
+  const tab = tabOverride ?? initialTab;
+  const setTab = (next: Tab) => setTabOverride(next);
   const [query, setQuery] = useState('');
   const [contacts, setContacts] = useState<DeviceContact[]>([]);
   const [loadState, setLoadState] = useState<'idle' | 'loading' | 'granted' | 'denied' | 'unavailable' | 'error'>('idle');
+  const [canAskAgain, setCanAskAgain] = useState(true);
+  const [limitedAccess, setLimitedAccess] = useState(false);
   const [manualPhone, setManualPhone] = useState('');
   const [manualName, setManualName] = useState('');
   const [manualError, setManualError] = useState('');
+  const webPickerAvailable = canUseWebContactPicker();
 
   const handleClose = () => {
+    setTabOverride(null);
     setQuery('');
     setManualError('');
     onClose();
   };
 
-  const handleShow = () => {
-    setTab(initialTab);
-  };
+  const applyResult = useCallback((result: Awaited<ReturnType<typeof readDeviceContacts>>, merge = false) => {
+    if (result.status === 'cancelled') {
+      setLoadState((prev) => (prev === 'loading' ? (contacts.length > 0 ? 'granted' : 'idle') : prev));
+      return;
+    }
+    setLoadState(result.status);
+    if (result.status === 'denied') {
+      setCanAskAgain(result.canAskAgain ?? true);
+      setContacts([]);
+      return;
+    }
+    if (result.status === 'granted') {
+      setLimitedAccess(!!result.limited);
+      setContacts((prev) => {
+        if (!merge) return result.contacts;
+        const seen = new Set(prev.map((c) => `${c.name.toLowerCase()}|${c.phone}`));
+        const next = [...prev];
+        for (const item of result.contacts) {
+          const key = `${item.name.toLowerCase()}|${item.phone}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            next.push(item);
+          }
+        }
+        next.sort((a, b) => a.name.localeCompare(b.name));
+        return next;
+      });
+    } else {
+      setContacts([]);
+    }
+  }, [contacts.length]);
 
-  const loadFromDevice = async () => {
+  const loadFromDevice = useCallback(async () => {
     setLoadState('loading');
     const result = await readDeviceContacts();
-    setLoadState(result.status);
-    setContacts(result.contacts);
+    applyResult(result, false);
+  }, [applyResult]);
+
+  const loadFromBrowserPicker = async (merge = false) => {
+    setLoadState('loading');
+    const result = await pickWebContacts();
+    applyResult(result, merge);
   };
+
+  const loadFromFile = async (merge = false) => {
+    const result = await pickAndParseContactsFile();
+    if (result.status === 'cancelled') return;
+    applyResult(result, merge);
+  };
+
+  const loadMoreLimited = async () => {
+    setLoadState('loading');
+    const result = await expandLimitedContacts();
+    applyResult(result, false);
+  };
+
+  const pickOneNative = async () => {
+    const picked = await pickSingleDeviceContact();
+    if (!picked) return;
+    onPick({ name: picked.name, phone: picked.phone, email: picked.email, source: 'contacts' });
+    if (mode === 'pick') handleClose();
+  };
+
+  useEffect(() => {
+    if (!visible || Platform.OS === 'web') return;
+    let cancelled = false;
+    hasContactsPermission().then((granted) => {
+      if (!cancelled && granted) {
+        loadFromDevice();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, loadFromDevice]);
 
   const existingSet = new Set(existingPhones.map((p) => normalizePhone(p)).filter(Boolean));
   const q = query.trim().toLowerCase();
@@ -103,7 +184,7 @@ export function ContactsModal({
     ch === 'whatsapp' ? t('whatsappShort') : ch === 'sms' ? t('sms') : t('calledLabel');
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onShow={handleShow} onRequestClose={handleClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
       <View style={own.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
         <View style={own.sheet}>
@@ -138,18 +219,39 @@ export function ContactsModal({
             <View style={own.body}>
               {loadState === 'granted' && (
                 <>
-                  <View style={own.searchBox}>
-                    <Ionicons name="search" size={18} color={colors.muted} />
-                    <TextInput
-                      placeholder={t('searchContactsHint')}
-                      placeholderTextColor="#9aa19e"
-                      value={query}
-                      onChangeText={setQuery}
-                      style={own.searchInput}
-                    />
-                    {!!query && (
-                      <Pressable accessibilityRole="button" onPress={() => setQuery('')} hitSlop={8}>
-                        <Ionicons name="close-circle" size={18} color={colors.muted} />
+                  {limitedAccess && Platform.OS === 'ios' && (
+                    <View style={own.infoBanner}>
+                      <Ionicons name="shield-checkmark-outline" size={16} color={colors.primary} />
+                      <Text style={own.infoText}>{t('contactsLimitedNote')}</Text>
+                      <Pressable accessibilityRole="button" onPress={loadMoreLimited} style={own.actionPillMutedBtn}>
+                        <Text style={own.actionPillTextMuted}>{t('selectMoreContactsBtn')}</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                  <View style={own.toolbarRow}>
+                    <View style={[own.searchBox, styles.flex]}>
+                      <Ionicons name="search" size={18} color={colors.muted} />
+                      <TextInput
+                        placeholder={t('searchContactsHint')}
+                        placeholderTextColor="#9aa19e"
+                        value={query}
+                        onChangeText={setQuery}
+                        style={own.searchInput}
+                      />
+                      {!!query && (
+                        <Pressable accessibilityRole="button" onPress={() => setQuery('')} hitSlop={8}>
+                          <Ionicons name="close-circle" size={18} color={colors.muted} />
+                        </Pressable>
+                      )}
+                    </View>
+                    {Platform.OS === 'web' && (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => (webPickerAvailable ? loadFromBrowserPicker(true) : loadFromFile(true))}
+                        style={own.moreBtn}
+                      >
+                        <Ionicons name="add" size={16} color={colors.primary} />
+                        <Text style={own.moreBtnText}>{t('contactsImportMoreBtn')}</Text>
                       </Pressable>
                     )}
                   </View>
@@ -199,16 +301,41 @@ export function ContactsModal({
                   <Ionicons name="person-add-outline" size={32} color={colors.primary} />
                   <Text style={own.emptyTitle}>{t('readContactsTitle')}</Text>
                   <Text style={own.emptySub}>
-                    {Platform.OS === 'web' ? t('contactsWebNote') : t('readContactsSub')}
+                    {Platform.OS === 'web'
+                      ? webPickerAvailable
+                        ? t('contactsWebPickerNote')
+                        : t('contactsWebDesktopNote')
+                      : t('readContactsSub')}
                   </Text>
                   {Platform.OS === 'web' ? (
-                    <Pressable accessibilityRole="button" onPress={() => setTab('recent')} style={own.primaryBtn}>
-                      <Text style={own.primaryBtnText}>{t('quickAddPhoneTitle')}</Text>
-                    </Pressable>
+                    <View style={own.btnStack}>
+                      {webPickerAvailable && (
+                        <Pressable accessibilityRole="button" onPress={() => loadFromBrowserPicker(false)} style={own.primaryBtn}>
+                          <Text style={own.primaryBtnText}>{t('pickFromBrowserContactsBtn')}</Text>
+                        </Pressable>
+                      )}
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => loadFromFile(false)}
+                        style={webPickerAvailable ? own.secondaryBtn : own.primaryBtn}
+                      >
+                        <Text style={webPickerAvailable ? own.secondaryBtnText : own.primaryBtnText}>
+                          {t('importContactsFileBtn')}
+                        </Text>
+                      </Pressable>
+                      <Pressable accessibilityRole="button" onPress={() => setTab('recent')} style={own.ghostBtn}>
+                        <Text style={own.ghostBtnText}>{t('quickAddPhoneTitle')}</Text>
+                      </Pressable>
+                    </View>
                   ) : (
-                    <Pressable accessibilityRole="button" onPress={loadFromDevice} style={own.primaryBtn}>
-                      <Text style={own.primaryBtnText}>{t('allowContactsBtn')}</Text>
-                    </Pressable>
+                    <View style={own.btnStack}>
+                      <Pressable accessibilityRole="button" onPress={loadFromDevice} style={own.primaryBtn}>
+                        <Text style={own.primaryBtnText}>{t('allowContactsBtn')}</Text>
+                      </Pressable>
+                      <Pressable accessibilityRole="button" onPress={pickOneNative} style={own.secondaryBtn}>
+                        <Text style={own.secondaryBtnText}>{t('pickOneContactBtn')}</Text>
+                      </Pressable>
+                    </View>
                   )}
                 </View>
               )}
@@ -231,17 +358,46 @@ export function ContactsModal({
                         : t('contactsErrorTitle')}
                   </Text>
                   <Text style={own.emptySub}>
-                    {loadState === 'denied' ? t('contactsDeniedSub') : t('readContactsSub')}
+                    {loadState === 'denied'
+                      ? t('contactsDeniedSub')
+                      : loadState === 'unavailable'
+                        ? t('contactsWebDesktopNote')
+                        : t('readContactsSub')}
                   </Text>
-                  {loadState === 'unavailable' ? (
-                    <Pressable accessibilityRole="button" onPress={() => setTab('recent')} style={own.primaryBtn}>
-                      <Text style={own.primaryBtnText}>{t('quickAddPhoneTitle')}</Text>
-                    </Pressable>
-                  ) : (
-                    <Pressable accessibilityRole="button" onPress={loadFromDevice} style={own.primaryBtn}>
-                      <Text style={own.primaryBtnText}>{t('tryAgain')}</Text>
-                    </Pressable>
-                  )}
+                  <View style={own.btnStack}>
+                    {loadState === 'unavailable' ? (
+                      <>
+                        {Platform.OS === 'web' && (
+                          <Pressable accessibilityRole="button" onPress={() => loadFromFile(false)} style={own.primaryBtn}>
+                            <Text style={own.primaryBtnText}>{t('importContactsFileBtn')}</Text>
+                          </Pressable>
+                        )}
+                        <Pressable accessibilityRole="button" onPress={() => setTab('recent')} style={own.secondaryBtn}>
+                          <Text style={own.secondaryBtnText}>{t('quickAddPhoneTitle')}</Text>
+                        </Pressable>
+                      </>
+                    ) : loadState === 'denied' && !canAskAgain && Platform.OS !== 'web' ? (
+                      <>
+                        <Pressable accessibilityRole="button" onPress={() => Linking.openSettings()} style={own.primaryBtn}>
+                          <Text style={own.primaryBtnText}>{t('openSettingsBtn')}</Text>
+                        </Pressable>
+                        <Pressable accessibilityRole="button" onPress={pickOneNative} style={own.secondaryBtn}>
+                          <Text style={own.secondaryBtnText}>{t('pickOneContactBtn')}</Text>
+                        </Pressable>
+                      </>
+                    ) : (
+                      <>
+                        <Pressable accessibilityRole="button" onPress={loadFromDevice} style={own.primaryBtn}>
+                          <Text style={own.primaryBtnText}>{t('tryAgain')}</Text>
+                        </Pressable>
+                        {Platform.OS !== 'web' && (
+                          <Pressable accessibilityRole="button" onPress={pickOneNative} style={own.secondaryBtn}>
+                            <Text style={own.secondaryBtnText}>{t('pickOneContactBtn')}</Text>
+                          </Pressable>
+                        )}
+                      </>
+                    )}
+                  </View>
                 </View>
               )}
             </View>
@@ -498,6 +654,42 @@ const own = StyleSheet.create({
     justifyContent: 'center',
   },
   primaryBtnText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  btnStack: { width: '100%', gap: 8, marginTop: 4 },
+  secondaryBtn: {
+    backgroundColor: colors.soft,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryBtnText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
+  ghostBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ghostBtnText: { color: colors.muted, fontSize: 13, fontWeight: '700' },
+  toolbarRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  moreBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.soft,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+  },
+  moreBtnText: { color: colors.primary, fontSize: 12, fontWeight: '800' },
+  actionPillMutedBtn: {
+    backgroundColor: colors.card,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
   infoBanner: {
     flexDirection: 'row',
     gap: 8,
